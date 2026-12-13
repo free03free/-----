@@ -1,0 +1,650 @@
+package com.example.tafsir;
+
+import android.app.*;
+import android.content.*;
+import android.net.*;
+import android.os.Bundle;
+import android.view.*;
+import android.webkit.*;
+import android.widget.Toast;
+import org.json.*;
+
+public class MainActivity extends Activity {
+    static final String HOME = "https://read.tafsir.one";
+    static MainActivity current;
+    WebView web;
+    String lockUrl;
+    android.widget.TextView follow;
+    String folder = "";
+    static final String[] FOLDERS = {"عام", "للمراجعة", "للتدبر", "للحفظ"};
+    static final int[] COLORS = {0xFF3E8E74, 0xFFD98E04, 0xFF3B73C4, 0xFF9B59B6};
+    final Runnable showBar = () -> this.bar.setVisibility(on("bar") ? View.VISIBLE : View.GONE);
+    JSONObject pending;
+    android.widget.ProgressBar progress;
+    android.widget.ImageView fab;
+    final StringBuilder log = new StringBuilder();
+    android.widget.LinearLayout bar;
+    final android.os.Handler timer = new android.os.Handler();
+    final Runnable sleep = () -> js("if(window._m)window._m.pause()");
+    SharedPreferences prefs;
+
+    @Override
+    protected void onCreate(Bundle state) {
+        super.onCreate(state);
+        prefs = getSharedPreferences("app", MODE_PRIVATE);
+        web = new WebView(this);
+        current = this;
+        android.widget.LinearLayout root = new android.widget.LinearLayout(this);
+        root.setOrientation(android.widget.LinearLayout.VERTICAL);
+        root.addView(web, new android.widget.LinearLayout.LayoutParams(-1, 0, 1));
+        progress = new android.widget.ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
+        root.addView(progress, 0, new android.widget.LinearLayout.LayoutParams(-1, 8));
+        bar = new android.widget.LinearLayout(this);
+        bar.setElevation(16);
+        button("الرئيسية", R.drawable.ic_home, v -> { if (!locked()) web.loadUrl(HOME); });
+        button("العلامات", R.drawable.ic_marks, v -> { if (!locked()) showMarks(); });
+        button("إضافة علامة", R.drawable.ic_add, v -> { if (on("advanced")) quickMark(); else addMark(); });
+        button("موضع الشرح", R.drawable.ic_follow, v -> web.evaluateJavascript(
+            "(function(){var c=window._cur;if(c&&c.isConnected){c.scrollIntoView({block:'center'});return true}return false})()",
+            r -> { if (!"true".equals(r)) toast("شغّل الصوت أولاً ليُعرف موضع الشرح"); }));
+        follow = (android.widget.TextView) bar.getChildAt(bar.getChildCount() - 1);
+        button("الإعدادات", R.drawable.ic_set, v -> settings());
+        root.addView(bar);
+        android.widget.FrameLayout frame = new android.widget.FrameLayout(this);
+        frame.addView(root);
+        fab = new android.widget.ImageView(this);
+        fab.setImageResource(R.drawable.ic_set);
+        fab.setColorFilter(0xFFFFFFFF);
+        fab.setBackground(Sheet.round(Sheet.GREEN, 200));
+        fab.setPadding(28, 28, 28, 28);
+        fab.setOnClickListener(v -> settings());
+        android.widget.FrameLayout.LayoutParams fp = new android.widget.FrameLayout.LayoutParams(130, 130, Gravity.BOTTOM | Gravity.LEFT);
+        fp.setMargins(32, 0, 0, 160);
+        frame.addView(fab, fp);
+        setContentView(frame);
+        if (android.os.Build.VERSION.SDK_INT >= 33)
+            requestPermissions(new String[]{"android.permission.POST_NOTIFICATIONS"}, 1);
+        Reminder.schedule(this);
+        getWindow().getDecorView().setLayoutDirection(View.LAYOUT_DIRECTION_RTL);
+
+        final float[] y = new float[1];
+        web.setOnTouchListener((v, e) -> {
+            if (on("lock")) {
+                if (e.getAction() == MotionEvent.ACTION_DOWN) y[0] = e.getY();
+                boolean moved = Math.abs(e.getY() - y[0]) > 30;
+                if (e.getAction() == MotionEvent.ACTION_MOVE) return true;
+                if (moved && e.getAction() == MotionEvent.ACTION_UP) {
+                    e.setAction(MotionEvent.ACTION_CANCEL);
+                    toast("التمرير مقفل من الإعدادات");
+                }
+                return false;
+            }
+            if (!on("hide") || !on("bar")) return false;
+            if (e.getAction() == MotionEvent.ACTION_DOWN) { y[0] = e.getY(); timer.removeCallbacks(showBar); }
+            else if (e.getAction() == MotionEvent.ACTION_MOVE && y[0] - e.getY() > 80) bar.setVisibility(View.GONE);
+            else if (e.getAction() == MotionEvent.ACTION_UP) timer.postDelayed(showBar, 1500);
+            return false;
+        });
+        WebSettings s = web.getSettings();
+        s.setJavaScriptEnabled(true);
+        s.setDomStorageEnabled(true);
+        s.setDatabaseEnabled(true);
+        CookieManager.getInstance().setAcceptCookie(true);
+        web.setWebChromeClient(new WebChromeClient() {
+            @Override
+            public void onProgressChanged(WebView v, int p) {
+                progress.setProgress(p);
+                progress.setVisibility(p < 100 ? View.VISIBLE : View.GONE);
+            }
+            @Override
+            public boolean onConsoleMessage(ConsoleMessage m) {
+                if (log.length() < 3000) log.append(m.message()).append('\n');
+                return true;
+            }
+        });
+        s.setTextZoom(prefs.getInt("zoom", 100));
+        ConnectivityManager cm = (ConnectivityManager) getSystemService(CONNECTIVITY_SERVICE);
+        if (cm.getActiveNetworkInfo() == null) s.setCacheMode(WebSettings.LOAD_CACHE_ELSE_NETWORK);
+        keepOn(prefs.getBoolean("keepOn", false));
+
+        web.setWebViewClient(new WebViewClient() {
+            @Override
+            public boolean shouldOverrideUrlLoading(WebView v, WebResourceRequest r) {
+                Uri u = r.getUrl();
+                if ("read.tafsir.one".equals(u.getHost())) return false;
+                try { startActivity(new Intent(Intent.ACTION_VIEW, u)); }
+                catch (ActivityNotFoundException e) { toast("لا يوجد تطبيق لفتح الرابط"); }
+                return true;
+            }
+            @Override
+            public void onReceivedError(WebView v, WebResourceRequest r, WebResourceError e) {
+                String m = e.getDescription() + " : " + r.getUrl();
+                log.append(m).append('\n');
+                if (r.isForMainFrame()) toast(m);
+            }
+            @Override
+            public void onReceivedSslError(WebView v, SslErrorHandler h, android.net.http.SslError e) {
+                h.cancel();
+                log.append("SSL " + e.getPrimaryError() + " : " + e.getUrl()).append('\n');
+                toast("خطأ في شهادة الأمان، تأكد من تاريخ الهاتف والشبكة");
+            }
+            @Override
+            public void doUpdateVisitedHistory(WebView v, String url, boolean reload) { 
+                if (on("lock") && lockUrl != null && !url.equals(lockUrl) && v.canGoBack()) {
+                    v.post(() -> v.goBack());
+                    toast("التنقل مقفل من الإعدادات");
+                    return;
+                }
+                save(url); remember(url, v.getTitle()); }
+            @Override
+            public void onPageFinished(WebView v, String url) {
+                apply();
+                if (pending != null) { jump(pending); pending = null; }
+            }
+        });
+        web.loadUrl(on("resume") ? prefs.getString("last", HOME) : HOME);
+        apply();
+    }
+
+    void save(String url) {
+        if (url != null && url.startsWith(HOME)) prefs.edit().putString("last", url).apply();
+    }
+
+    @Override
+    protected void onPause() {
+        save(web.getUrl());
+        super.onPause();
+    }
+
+    @Override
+    public void onBackPressed() {
+        if (locked()) return;
+        if (web.canGoBack()) web.goBack(); else super.onBackPressed();
+    }
+
+    void button(String text, int icon, View.OnClickListener l) {
+        android.widget.TextView b = new android.widget.TextView(this);
+        b.setText(text);
+        b.setTextSize(12);
+        b.setGravity(Gravity.CENTER);
+        b.setTextColor(0xFF3E8E74);
+        android.graphics.drawable.Drawable d = getDrawable(icon).mutate();
+        d.setTint(0xFF3E8E74);
+        b.setCompoundDrawablesWithIntrinsicBounds(null, d, null, null);
+        b.setPadding(0, 18, 0, 14);
+        android.util.TypedValue t = new android.util.TypedValue();
+        getTheme().resolveAttribute(android.R.attr.selectableItemBackground, t, true);
+        b.setBackgroundResource(t.resourceId);
+        b.setOnClickListener(l);
+        bar.addView(b, new android.widget.LinearLayout.LayoutParams(0, -2, 1));
+    }
+
+    boolean on(String k) {
+        return prefs.getBoolean(k, k.equals("resume") || k.equals("scroll") || k.equals("audio") || k.equals("bar") || k.equals("follow"));
+    }
+
+    void js(String code) { web.evaluateJavascript(code, null); }
+
+    boolean locked() {
+        if (on("lock")) toast("التنقل مقفل من الإعدادات");
+        return on("lock");
+    }
+
+    void apply() {
+        if (!on("lock")) lockUrl = null;
+        else if (lockUrl == null) lockUrl = web.getUrl();
+        follow.setVisibility(on("follow") ? View.VISIBLE : View.GONE);
+        keepOn(on("keepOn"));
+        night();
+        web.getSettings().setTextZoom(prefs.getInt("zoom", 100));
+        bar.setVisibility(on("bar") ? View.VISIBLE : View.GONE);
+        fab.setVisibility(on("bar") ? View.GONE : View.VISIBLE);
+        bar.setBackgroundColor(Sheet.surface(on("night")));
+        js("if(location.protocol==='https:'){window._o={scroll:" + on("scroll") + ",audio:" + on("audio") + ",noplayer:" + on("noplayer") + ",rate:" + prefs.getInt("rate", 100) / 100.0 + "};"
+            + "if(window._m)window._m.playbackRate=window._o.rate;"
+            + "if(!window._h){window._h=1;"
+            + "setInterval(function(){var p=window._p,H=innerHeight;if(!p||!p.isConnected){p=null;"
+            + "document.querySelectorAll('body *').forEach(function(e){var c=getComputedStyle(e).position;if(c!=='fixed'&&c!=='absolute'&&c!=='sticky')return;"
+            + "var r=e.getBoundingClientRect();if(!p&&r.width>innerWidth*.6&&r.height>40&&r.height<H*.45&&r.bottom>=H-120&&r.top>H*.4)p=e});window._p=p}"
+            + "if(!p)return;var hide=window._o.noplayer;p.style.display=hide?'none':'';var h=hide?0:Math.max(0,Math.ceil(H-p.getBoundingClientRect().top));"
+            + "var best=document.scrollingElement;document.querySelectorAll('body *').forEach(function(x){"
+            + "if(!p.contains(x)&&/auto|scroll/.test(getComputedStyle(x).overflowY)&&x.clientHeight>H*.5&&(best===document.scrollingElement||x.scrollHeight>best.scrollHeight))best=x});"
+            + "var t=best===document.scrollingElement?document.body:best;var sp=document.getElementById('_sp');if(!sp){sp=document.createElement('div');sp.id='_sp';sp.style.cssText='width:100%;flex:none;pointer-events:none'}if(sp.parentNode!==t||t.lastElementChild!==sp)t.appendChild(sp);sp.style.height=(h?h+24:0)+'px';"
+            + "best.style.scrollPaddingBottom=h+'px'},600);var P=HTMLMediaElement.prototype,play=P.play;"
+            + "P.play=function(){var m=this;window._m=m;if(!m._h){m._h=1;"
+            + "var seek=function(){var t=+localStorage.getItem('_t'+m.currentSrc);if(window._o.audio&&t>3)m.currentTime=t;m.playbackRate=window._o.rate};"
+            + "m.readyState?seek():m.addEventListener('loadedmetadata',seek);"
+            + "m.addEventListener('loadstart',function(){m.addEventListener('loadedmetadata',seek,{once:true})});"
+            + "m.addEventListener('timeupdate',function(){if(m.currentTime>3)localStorage.setItem('_t'+m.currentSrc,m.currentTime)})}"
+            + "return play.apply(m,arguments)};"
+            + "new MutationObserver(function(l){var m=window._m;if(!m||m.paused)return;for(var i=l.length-1;i>=0;i--){var e=l[i].target,t=e.textContent;"
+            + "if(e!==document.body&&t&&t.trim()&&t.length<300&&!e.querySelector('button,input,audio')&&e.getClientRects().length){window._cur=e;break}}})"
+            + ".observe(document.body,{subtree:true,attributes:true,attributeFilter:['class','style']});"
+            + "document.addEventListener('scroll',function(e){var t=e.target===document?document.scrollingElement:e.target;"
+            + "localStorage.setItem('_s'+location.href,t.scrollTop)},true);"
+            + "var y=+localStorage.getItem('_s'+location.href);if(window._o.scroll&&y)setTimeout(function(){"
+            + "var best=document.scrollingElement;document.querySelectorAll('*').forEach(function(x){"
+            + "if(/auto|scroll/.test(getComputedStyle(x).overflowY)&&x.scrollHeight-x.clientHeight>best.scrollHeight-best.clientHeight)best=x});"
+            + "best.scrollTop=y},1500)}}");
+    }
+
+    void settings() {
+        Sheet s = new Sheet(this, "الإعدادات", on("night"));
+        s.box.addView(s.label("أيام متتالية: " + prefs.getInt("streak", 1), 13, 0xFF8A948F));
+        s.section("القراءة");
+        s.row("أكمل من حيث توقفت", "‹", () -> { s.d.dismiss(); books(); });
+        s.row("خطة الختم", "‹", () -> { s.d.dismiss(); plan(); });
+        sw(s, "إخفاء الشريط أثناء التمرير", "hide");
+        s.section("التحكم");
+        sw(s, "قفل التمرير والتنقل", "lock");
+        sw(s, "زر موضع الشرح", "follow");
+        s.section("حفظ العلامة");
+        mode(s, "حفظ عادي", false);
+        mode(s, "حفظ متقدم (الصفحة وموضع الشرح)", true);
+        s.section("المتابعة");
+        sw(s, "فتح آخر صفحة", "resume");
+        sw(s, "حفظ موضع التمرير", "scroll");
+        sw(s, "حفظ دقيقة الصوت", "audio");
+        s.section("الصوت");
+        sw(s, "التشغيل في الخلفية", "background");
+        choice(s, "سرعة الصوت", "rate", new int[]{75, 100, 125, 150, 200});
+        s.row("مؤقت الإيقاف", "‹", () -> {
+            Sheet m = new Sheet(this, "مؤقت الإيقاف", on("night"));
+            m.section("إيقاف الصوت بعد");
+            for (int min : new int[]{0, 10, 20, 30, 60})
+                m.row(min == 0 ? "بدون مؤقت" : min + " دقيقة", "", () -> {
+                    timer.removeCallbacks(sleep);
+                    if (min > 0) timer.postDelayed(sleep, min * 60000L);
+                    m.d.dismiss();
+                    toast("تم");
+                });
+            m.show();
+        });
+        s.section("المظهر");
+        s.toggle("الوضع الليلي", on("night"), c -> {
+            prefs.edit().putBoolean("night", c).apply();
+            apply();
+            s.d.dismiss();
+            settings();
+        });
+        choice(s, "حجم الخط", "zoom", new int[]{80, 100, 120, 140, 170});
+        sw(s, "إبقاء الشاشة مضاءة", "keepOn");
+        sw(s, "الشريط السفلي", "bar");
+        sw(s, "إخفاء شريط الصوت في الموقع", "noplayer");
+        s.section("الورد اليومي");
+        sw(s, "التذكير", "remind");
+        android.widget.TextView[] time = new android.widget.TextView[1];
+        time[0] = s.row("وقت التذكير", clock(), () -> new TimePickerDialog(this, (v, h, m) -> {
+            prefs.edit().putInt("hour", h).putInt("minute", m).apply();
+            Reminder.schedule(this);
+            time[0].setText(clock());
+        }, prefs.getInt("hour", 20), prefs.getInt("minute", 0), true).show());
+        s.section("البيانات");
+        s.row("النسخ التلقائي", prefs.contains("autouri") ? "مفعّل" : "اختر ملفاً", () -> {
+            if (prefs.contains("autouri")) { prefs.edit().remove("autouri").apply(); toast("تم الإيقاف"); s.d.dismiss(); }
+            else { s.d.dismiss(); pick(Intent.ACTION_CREATE_DOCUMENT, 12); }
+        });
+        s.row("تصدير نسخة احتياطية", "‹", () -> pick(Intent.ACTION_CREATE_DOCUMENT, 10));
+        s.row("استعادة نسخة احتياطية", "‹", () -> pick(Intent.ACTION_OPEN_DOCUMENT, 11));
+        s.row("حذف كل العلامات", "‹", () -> new AlertDialog.Builder(this).setTitle("حذف كل العلامات؟")
+            .setPositiveButton("حذف", (d, w) -> store(new JSONArray())).setNegativeButton("إلغاء", null).show());
+        s.row("مسح ذاكرة الموقع", "‹", () -> {
+            web.clearCache(true);
+            WebStorage.getInstance().deleteAllData();
+            prefs.edit().remove("last").apply();
+            web.loadUrl(HOME);
+            s.d.dismiss();
+        });
+        s.row("تحديث الصفحة", "‹", () -> { web.reload(); s.d.dismiss(); });
+        s.show();
+    }
+
+    String clock() {
+        return String.format(java.util.Locale.US, "%02d:%02d", prefs.getInt("hour", 20), prefs.getInt("minute", 0));
+    }
+
+    void sw(Sheet s, String title, String key) {
+        s.toggle(title, on(key), c -> {
+            prefs.edit().putBoolean(key, c).apply();
+            apply();
+            if (key.equals("remind")) Reminder.schedule(this);
+        });
+    }
+
+    void choice(Sheet s, String title, String key, int[] values) {
+        android.widget.TextView[] shown = new android.widget.TextView[1];
+        shown[0] = s.row(title, prefs.getInt(key, 100) + "%", () -> {
+            Sheet m = new Sheet(this, title, on("night"));
+            m.section("اختر");
+            for (int n : values)
+                m.row(n + "%", n == prefs.getInt(key, 100) ? "✓" : "", () -> {
+                    prefs.edit().putInt(key, n).apply();
+                    apply();
+                    shown[0].setText(n + "%");
+                    m.d.dismiss();
+                });
+            m.show();
+        });
+    }
+
+    void pick(String action, int code) {
+        Intent i = new Intent(action).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*");
+        if (code != 11) i.putExtra(Intent.EXTRA_TITLE, "tafsir-backup.json");
+        startActivityForResult(i, code);
+    }
+
+    @Override
+    protected void onActivityResult(int code, int result, Intent data) {
+        if (result != RESULT_OK || data == null) return;
+        try {
+            if (code == 12) {
+                getContentResolver().takePersistableUriPermission(data.getData(), Intent.FLAG_GRANT_WRITE_URI_PERMISSION);
+                prefs.edit().putString("autouri", data.getData().toString()).apply();
+                backup(data.getData());
+            } else if (code == 10) {
+                backup(data.getData());
+            } else {
+                String text;
+                try (java.util.Scanner in = new java.util.Scanner(getContentResolver().openInputStream(data.getData()), "UTF-8")) {
+                    text = in.useDelimiter("\\A").next();
+                }
+                JSONObject o = new JSONObject(text);
+                SharedPreferences.Editor e = prefs.edit();
+                for (java.util.Iterator<String> it = o.keys(); it.hasNext(); ) {
+                    String k = it.next();
+                    Object v = o.get(k);
+                    if (k.equals("autouri")) continue;
+                    if (k.equals("day")) { e.putLong(k, o.getLong(k)); continue; }
+                    if (v instanceof Boolean) e.putBoolean(k, (Boolean) v);
+                    else if (v instanceof Integer) e.putInt(k, (Integer) v);
+                    else if (v instanceof Long) e.putLong(k, (Long) v);
+                    else e.putString(k, v.toString());
+                }
+                e.apply();
+                apply();
+                Reminder.schedule(this);
+            }
+            toast("تم");
+        } catch (Exception e) { toast("تعذرت العملية"); }
+    }
+
+    @Override
+    protected void onStart() {
+        super.onStart();
+        stopService(new Intent(this, PlayService.class));
+        long day = (System.currentTimeMillis() + java.util.TimeZone.getDefault().getOffset(System.currentTimeMillis())) / 86400000L;
+        long last = prefs.getLong("day", 0);
+        if (day != last) prefs.edit().putLong("day", day)
+            .putInt("streak", day == last + 1 ? prefs.getInt("streak", 0) + 1 : 1).apply();
+    }
+
+    @Override
+    protected void onStop() {
+        super.onStop();
+        if (prefs.contains("autouri")) {
+            try { backup(android.net.Uri.parse(prefs.getString("autouri", ""))); }
+            catch (Exception e) { toast("تعذر النسخ التلقائي"); }
+        }
+        if (on("background") && !isFinishing()) {
+            Intent i = new Intent(this, PlayService.class);
+            if (android.os.Build.VERSION.SDK_INT >= 26) startForegroundService(i); else startService(i);
+        } else js("if(window._m)window._m.pause()");
+    }
+
+    @Override
+    protected void onDestroy() {
+        stopService(new Intent(this, PlayService.class));
+        timer.removeCallbacks(sleep);
+        current = null;
+        web.destroy();
+        super.onDestroy();
+    }
+
+    void keepOn(boolean on) {
+        if (on) getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        else getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+    }
+
+    void night() {
+        String f = prefs.getBoolean("night", false) ? "invert(0.92) hue-rotate(180deg)" : "";
+        web.evaluateJavascript("document.documentElement.style.filter='" + f + "'", null);
+    }
+
+    JSONArray marks() {
+        try { return new JSONArray(prefs.getString("marks", "[]")); }
+        catch (JSONException e) { return new JSONArray(); }
+    }
+
+    void store(JSONArray a) { prefs.edit().putString("marks", a.toString()).apply(); }
+
+    void mode(Sheet s, String title, boolean advanced) {
+        s.row(title, on("advanced") == advanced ? "✓" : "", () -> {
+            prefs.edit().putBoolean("advanced", advanced).apply();
+            s.d.dismiss();
+            settings();
+        });
+    }
+
+    void quickMark() {
+        web.evaluateJavascript("(function(){var c=window._cur,m=window._m;if(!c||!c.isConnected||!m)return null;"
+            + "var b=c;while(b.parentElement&&b.textContent.trim().length<40)b=b.parentElement;"
+            + "return{u:location.href,s:b.textContent.trim().slice(0,160),w:c.textContent.trim(),"
+            + "i:Array.prototype.indexOf.call(b.querySelectorAll('*'),c),a:Math.floor(m.currentTime),src:m.currentSrc}})()", value -> {
+                if ("null".equals(value)) { toast("لم يبدأ الشرح، استعمل الحفظ العادي أو شغّل الصوت"); return; }
+                try {
+                    JSONObject o = new JSONObject(value);
+                    String d = new java.text.SimpleDateFormat("yyyy/MM/dd HH:mm", java.util.Locale.US).format(new java.util.Date());
+                    String word = o.optString("w");
+                    o.put("t", "عند: " + (word.length() > 30 ? word.substring(0, 30) + "…" : word)).put("d", d);
+                    store(marks().put(o));
+                    toast("حُفظ موضع الشرح عند " + time(o.optInt("a")));
+                } catch (JSONException e) { toast("تعذر الحفظ"); }
+            });
+    }
+
+    void addMark() {
+        web.evaluateJavascript("(function(){var s=String(getSelection()).trim();"
+            + "[.25,.35,.45,.55].forEach(function(y){if(s)return;var e=document.elementFromPoint(innerWidth/2,innerHeight*y);"
+            + "var t=e&&e.innerText&&e.innerText.trim();if(t&&t.length>15&&t.length<1500)s=t});"
+            + "var m=window._m;return{u:location.href,s:s.slice(0,160),a:m?Math.floor(m.currentTime):0,src:m?m.currentSrc:''}})()", value -> {
+                try {
+                    JSONObject o = new JSONObject(value);
+                    String snip = o.optString("s").replaceAll("\\s+", " ");
+                    o.put("t", snip.length() > 30 ? snip.substring(0, 30) + "…" : snip.isEmpty() ? "علامة" : snip);
+                    o.put("d", new java.text.SimpleDateFormat("yyyy/MM/dd HH:mm", java.util.Locale.US).format(new java.util.Date()));
+                    edit(marks(), -1, o);
+                } catch (JSONException e) { toast("انتظر اكتمال تحميل الصفحة"); }
+            });
+    }
+
+    void edit(JSONArray a, int index, JSONObject o) {
+        android.widget.LinearLayout box = new android.widget.LinearLayout(this);
+        box.setOrientation(android.widget.LinearLayout.VERTICAL);
+        box.setPadding(48, 16, 48, 0);
+        android.widget.EditText name = new android.widget.EditText(this);
+        name.setHint("اسم العلامة");
+        name.setText(o.optString("t"));
+        android.widget.EditText note = new android.widget.EditText(this);
+        note.setHint("ملاحظة (اختياري)");
+        note.setText(o.optString("n"));
+        box.addView(name);
+        box.addView(note);
+        android.widget.Spinner sp = new android.widget.Spinner(this);
+        sp.setAdapter(new android.widget.ArrayAdapter<>(this, android.R.layout.simple_spinner_dropdown_item, FOLDERS));
+        sp.setSelection(o.optInt("f"));
+        box.addView(sp);
+        new AlertDialog.Builder(this).setTitle(index < 0 ? "علامة جديدة" : "تعديل العلامة").setView(box)
+            .setPositiveButton("حفظ", (d, w) -> {
+                try {
+                    o.put("t", name.getText().toString()).put("n", note.getText().toString()).put("f", sp.getSelectedItemPosition());
+                    if (index < 0) a.put(o); else a.put(index, o);
+                    store(a);
+                    toast("تم الحفظ");
+                } catch (JSONException e) { toast("تعذر الحفظ"); }
+            }).setNegativeButton("إلغاء", null).show();
+    }
+
+    String time(int sec) {
+        return String.format(java.util.Locale.US, "%d:%02d", sec / 60, sec % 60);
+    }
+
+    void jump(JSONObject o) {
+        js("(function(o){if(o.src&&o.a){localStorage.setItem('_t'+o.src,o.a);var m=window._m;if(m&&m.currentSrc===o.src)m.currentTime=o.a}"
+            + "var k=(o.s||'').replace(/\\s+/g,'').slice(0,50),n=0;if(!k)return;"
+            + "function go(){var best,len=1e9;document.querySelectorAll('body *').forEach(function(e){"
+            + "var t=e.textContent.replace(/\\s+/g,'');if(t.length<len&&t.indexOf(k)>=0){best=e;len=t.length}});"
+            + "if(best){if(o.w){var f=o.s.replace(/\\s+/g,'');while(best.parentElement&&best.textContent.replace(/\\s+/g,'').indexOf(f)<0)best=best.parentElement;"
+            + "var q=best.querySelectorAll('*'),c=q[o.i];if(!c||c.textContent.trim()!==o.w)c=Array.prototype.find.call(q,function(x){return x.textContent.trim()===o.w});"
+            + "if(c)best=c;window._cur=best}best.scrollIntoView({block:'center'});best.style.outline='3px solid #3E8E74';"
+            + "setTimeout(function(){best.style.outline=''},3000)}else if(++n<10)setTimeout(go,800)}"
+            + "setTimeout(go,2000)})(" + o.toString() + ")");
+    }
+
+    void showMarks() {
+        Sheet s = new Sheet(this, "العلامات (" + marks().length() + ")", on("night"));
+        android.widget.EditText search = new android.widget.EditText(this);
+        search.setHint("ابحث في العلامات");
+        search.setSingleLine(true);
+        search.setTextColor(Sheet.text(on("night")));
+        search.setHintTextColor(0xFF8A948F);
+        s.box.addView(search);
+        s.section("المجلد");
+        android.widget.TextView[] chosen = new android.widget.TextView[1];
+        chosen[0] = s.row("عرض", folder.isEmpty() ? "الكل" : folder, () -> {
+            int next = folder.isEmpty() ? 0 : java.util.Arrays.asList(FOLDERS).indexOf(folder) + 1;
+            folder = next < FOLDERS.length ? FOLDERS[next] : "";
+            s.d.dismiss();
+            showMarks();
+        });
+        android.widget.LinearLayout list = new android.widget.LinearLayout(this);
+        list.setOrientation(android.widget.LinearLayout.VERTICAL);
+        s.box.addView(list);
+        fill(s, list, "");
+        search.addTextChangedListener(new android.text.TextWatcher() {
+            public void beforeTextChanged(CharSequence c, int a, int b, int d) {}
+            public void onTextChanged(CharSequence c, int a, int b, int d) { fill(s, list, c.toString().trim()); }
+            public void afterTextChanged(android.text.Editable e) {}
+        });
+        s.show();
+    }
+
+    void fill(Sheet s, android.widget.LinearLayout list, String query) {
+        list.removeAllViews();
+        JSONArray a = marks();
+        for (int i = a.length() - 1; i >= 0; i--) {
+            final int index = i;
+            JSONObject o = a.optJSONObject(i);
+            if (!(o.optString("t") + o.optString("s") + o.optString("n")).contains(query)) continue;
+            int f = o.optInt("f");
+            if (!folder.isEmpty() && !folder.equals(FOLDERS[f])) continue;
+            android.widget.LinearLayout card = new android.widget.LinearLayout(this);
+            card.setOrientation(android.widget.LinearLayout.VERTICAL);
+            card.setPadding(s.dp(16), s.dp(12), s.dp(16), s.dp(8));
+            card.setBackground(Sheet.round(Sheet.surface(s.dark), s.dp(16)));
+            android.widget.TextView title = s.label(o.optString("t"), 17, Sheet.text(s.dark));
+            title.setTypeface(null, android.graphics.Typeface.BOLD);
+            title.setTextColor(COLORS[f]);
+            card.addView(title);
+            card.addView(s.label(FOLDERS[f], 12, COLORS[f]));
+            if (!o.optString("s").isEmpty()) {
+                android.widget.TextView snip = s.label(o.optString("s"), 14, 0xFF8A948F);
+                snip.setMaxLines(2);
+                snip.setEllipsize(android.text.TextUtils.TruncateAt.END);
+                card.addView(snip);
+            }
+            if (!o.optString("n").isEmpty()) card.addView(s.label("📝 " + o.optString("n"), 14, Sheet.text(s.dark)));
+            String info = o.optString("d");
+            if (o.optInt("a") > 0) info += "  •  الصوت " + time(o.optInt("a"));
+            card.addView(s.label(info, 12, 0xFF8A948F));
+            android.widget.LinearLayout actions = new android.widget.LinearLayout(this);
+            android.widget.TextView change = s.label("تعديل", 14, 0xFF3E8E74);
+            change.setPadding(0, s.dp(10), s.dp(12), s.dp(6));
+            change.setOnClickListener(v -> { s.d.dismiss(); edit(marks(), index, marks().optJSONObject(index)); });
+            android.widget.TextView del = s.label("حذف", 14, 0xFFC0392B);
+            del.setPadding(s.dp(12), s.dp(10), s.dp(12), s.dp(6));
+            del.setOnClickListener(v -> new AlertDialog.Builder(this).setTitle("حذف العلامة؟")
+                .setPositiveButton("حذف", (d, w) -> { JSONArray m = marks(); m.remove(index); store(m); fill(s, list, query); })
+                .setNegativeButton("إلغاء", null).show());
+            actions.addView(change);
+            actions.addView(del);
+            card.addView(actions);
+            card.setOnClickListener(v -> {
+                s.d.dismiss();
+                if (o.optString("u").equals(web.getUrl())) jump(o);
+                else { pending = o; web.loadUrl(o.optString("u")); }
+            });
+            android.widget.LinearLayout.LayoutParams lp = new android.widget.LinearLayout.LayoutParams(-1, -2);
+            lp.topMargin = s.dp(10);
+            list.addView(card, lp);
+        }
+        if (list.getChildCount() == 0) list.addView(s.label("لا توجد علامات", 14, 0xFF8A948F));
+    }
+
+    void backup(Uri uri) throws java.io.IOException {
+        try (java.io.OutputStream out = getContentResolver().openOutputStream(uri, "wt")) {
+            out.write(new JSONObject(prefs.getAll()).toString().getBytes("UTF-8"));
+        }
+    }
+
+    JSONObject bookMap() {
+        try { return new JSONObject(prefs.getString("books", "{}")); }
+        catch (JSONException e) { return new JSONObject(); }
+    }
+
+    void remember(String url, String title) {
+        if (url == null || !url.startsWith(HOME)) return;
+        Uri u = Uri.parse(url);
+        String key = !u.getPathSegments().isEmpty() ? u.getPathSegments().get(0)
+            : u.getFragment() != null ? u.getFragment().replaceFirst("^/", "").split("/")[0] : "";
+        if (key.isEmpty()) return;
+        try {
+            prefs.edit().putString("books", bookMap().put(key, new JSONObject().put("u", url)
+                .put("t", title == null || title.isEmpty() ? key : title)).toString()).apply();
+        } catch (JSONException e) { log.append(e.getMessage()); }
+    }
+
+    void books() {
+        Sheet s = new Sheet(this, "أكمل من حيث توقفت", on("night"));
+        JSONObject all = bookMap();
+        s.section(all.length() == 0 ? "افتح تفسيراً ليظهر هنا" : "التفاسير");
+        for (java.util.Iterator<String> it = all.keys(); it.hasNext(); ) {
+            String key = it.next();
+            JSONObject b = all.optJSONObject(key);
+            s.row(b.optString("t"), key, () -> { s.d.dismiss(); web.loadUrl(b.optString("u")); });
+        }
+        s.show();
+    }
+
+    int today() {
+        long now = System.currentTimeMillis();
+        return (int) ((now + java.util.TimeZone.getDefault().getOffset(now)) / 86400000L);
+    }
+
+    void plan() {
+        Sheet s = new Sheet(this, "خطة الختم", on("night"));
+        int days = prefs.getInt("days", 0), done = prefs.getInt("done", 0);
+        if (days > 0) {
+            int left = Math.max(1, days - (today() - prefs.getInt("start", today())));
+            int daily = (604 - done + left - 1) / left;
+            s.section("أنجزت " + done + " من 604 صفحة (" + done * 100 / 604 + "%) • بقي " + left + " يوماً");
+            s.row("ورد اليوم", daily + " صفحات", () -> {});
+            s.row("أنهيت ورد اليوم", "✓", () -> {
+                if (prefs.getInt("last_done", 0) == today()) { toast("سجلت ورد اليوم"); return; }
+                prefs.edit().putInt("done", Math.min(604, done + daily)).putInt("last_done", today()).apply();
+                s.d.dismiss();
+                plan();
+            });
+        }
+        s.section("خطة جديدة (صفحات المصحف)");
+        for (int n : new int[]{30, 60, 90, 180, 365})
+            s.row("ختم في " + n + " يوماً", "‹", () -> new AlertDialog.Builder(this).setTitle("بدء خطة جديدة؟")
+                .setPositiveButton("ابدأ", (d, w) -> {
+                    prefs.edit().putInt("days", n).putInt("start", today()).putInt("done", 0).remove("last_done").apply();
+                    s.d.dismiss();
+                    plan();
+                }).setNegativeButton("إلغاء", null).show());
+        s.show();
+    }
+
+    void toast(String t) { Toast.makeText(this, t, Toast.LENGTH_SHORT).show(); }
+}

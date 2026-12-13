@@ -7,8 +7,8 @@ android {
         minSdk 24
         targetSdk 34
         def run = System.getenv('GITHUB_RUN_NUMBER')
-        versionCode run ? 100 + run.toInteger() : 29
-        versionName run ? "6.2.$run" : '6.2'
+        versionCode run ? 100 + run.toInteger() : 30
+        versionName run ? "6.3.$run" : '6.3'
         resValue 'string', 'upd_repo', System.getenv('GITHUB_REPOSITORY') ?: ''
     }
     signingConfigs {

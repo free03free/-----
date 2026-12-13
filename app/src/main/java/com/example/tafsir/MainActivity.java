@@ -350,6 +350,8 @@ public class MainActivity extends Activity {
             final int k = i;
             s.row(names[i], "‹", () -> category(k, 0));
         }
+        s.section("التحديث");
+        s.row("تحديث التطبيق", AppUpdater.installedName(this), () -> updateSheet());
         s.show();
     }
 
@@ -527,8 +529,6 @@ public class MainActivity extends Activity {
         });
         s.row("تصدير نسخة احتياطية", "‹", () -> pick(Intent.ACTION_CREATE_DOCUMENT, 10));
         s.row("استعادة نسخة احتياطية", "‹", () -> pick(Intent.ACTION_OPEN_DOCUMENT, 11));
-        s.section("التحديث");
-        s.row("تحديث التطبيق", AppUpdater.installedName(this), () -> updateSheet());
         s.section("الصيانة");
         s.row("حذف كل العلامات", "‹", () -> new AlertDialog.Builder(this).setTitle("حذف كل العلامات؟")
             .setPositiveButton("حذف", (d, w) -> store(new JSONArray())).setNegativeButton("إلغاء", null).show());

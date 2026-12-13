@@ -13,6 +13,35 @@ class Sheet {
     final LinearLayout box;
     final boolean dark;
     private ScrollView sv;
+    /** للبحث: النص المطبَّع المطلوب، أو null لعرض كل شيء. */
+    String only;
+    /** اسم القسم الحالي، يدخل في نص البحث. */
+    String cat = "";
+    private String pendingSec;
+    private int keep;
+
+    /** يطبّع النص العربي للبحث: بلا تشكيل ولا تطويل، وتوحيد الألف والياء والتاء المربوطة. */
+    static String norm(String t) {
+        if (t == null) return "";
+        return t.replaceAll("[\\u064B-\\u065F\\u0670\\u0640]", "")
+            .replaceAll("[\\u0622\\u0623\\u0625\\u0671]", "\u0627")
+            .replace('\u0649', '\u064A').replace('\u0629', '\u0647')
+            .toLowerCase(java.util.Locale.ROOT).trim();
+    }
+
+    /** يعلّم نقطة البداية: ما بعدها يُمسح عند كل بحث جديد. */
+    void markKeep() { keep = box.getChildCount(); }
+
+    /** true إن لم يظهر أي صف بعد نقطة البداية. */
+    boolean empty() { return box.getChildCount() <= keep; }
+
+    /** يمسح ما بعد نقطة البداية ويبدأ تصفية جديدة. */
+    void refilter(String q) {
+        if (box.getChildCount() > keep) box.removeViews(keep, box.getChildCount() - keep);
+        only = norm(q);
+        group = -1;
+        pendingSec = null;
+    }
 
     int scrollY() { return sv == null ? 0 : sv.getScrollY(); }
 
@@ -109,11 +138,32 @@ class Sheet {
         {"وقت التذكير", "⏰", ""},
         {"تنزيل هذه السورة", "⬇", "تقرؤها وتسمعها دون إنترنت"},
         {"إدارة التنزيلات", "💾", ""},
-        {"قفل التمرير والتنقل", "🔒", "يمنع اللمس العارض"}
+        {"قفل التمرير والتنقل", "🔒", "يمنع اللمس العارض"},
+        {"بحث في الإعدادات", "🔍", "اكتب كلمة فيظهر الخيار مباشرة"},
+        {"فحص التحديث تلقائياً كل يوم", "🔔", "إشعار عند صدور إصدار جديد، ويمكن إيقافه"},
+        {"إعادة الإعدادات للوضع الافتراضي", "↩", "يعيد الشكل فقط، دون حذف العلامات"},
+        {"ليلي", "🌙", "خلفية داكنة مريحة للعين"},
+        {"خط كبير", "🔎", "يكبّر الآيات والشرح والقوائم"},
+        {"ورقي مريح", "📄", "خلفية ورقية وتباعد أسطر أوسع"},
+        {"ليلي بخط كبير", "🌙", "خلفية داكنة مع خط كبير"},
+        {"تكرار مقطع للحفظ", "🔁", "يعيد جزءاً من الصوت عدة مرات"},
+        {"زر التكرار في الشريط السفلي", "🔁", "يضيف زر تكرار سريع أسفل الشاشة"},
+        {"بداية المقطع (الآن)", "▶", "يثبّت نقطة البداية عند اللحظة الحالية"},
+        {"نهاية المقطع (الآن) وبدء التكرار", "⏹", "يثبّت النهاية ويعيد المقطع بعدد المرات"},
+        {"إيقاف التكرار", "⏸", ""},
+        {"عدد مرات التكرار", "🔢", "من مرتين إلى بلا حد"}
     };
 
     void section(String name) {
         group++;
+        if (only != null) { pendingSec = name; return; }
+        TextView t = label(name, 14, accent());
+        t.setTypeface(null, android.graphics.Typeface.BOLD);
+        t.setPadding(dp(8), dp(16), dp(8), dp(2));
+        box.addView(t);
+    }
+
+    private void addSection(String name) {
         TextView t = label(name, 14, accent());
         t.setTypeface(null, android.graphics.Typeface.BOLD);
         t.setPadding(dp(8), dp(16), dp(8), dp(2));
@@ -154,6 +204,8 @@ class Sheet {
         r.addView(words, new LinearLayout.LayoutParams(0, -2, 1));
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, -2);
         lp.topMargin = dp(8);
+        if (only != null && !norm(title + " " + about + " " + cat).contains(only)) return r; // لا يطابق: يبقى غير معروض
+        if (only != null && pendingSec != null) { addSection(pendingSec + (cat.isEmpty() ? "" : " • " + cat)); pendingSec = null; }
         box.addView(r, lp);
         return r;
     }

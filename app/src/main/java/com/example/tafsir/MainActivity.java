@@ -27,6 +27,7 @@ public class MainActivity extends Activity {
     final android.os.Handler timer = new android.os.Handler();
     final Runnable sleep = () -> js("if(window._m)window._m.pause()");
     SharedPreferences prefs;
+    android.widget.TextView repBtn;
 
     @Override
     protected void onCreate(Bundle state) {
@@ -53,6 +54,8 @@ public class MainActivity extends Activity {
         button("الآية", R.drawable.ic_verse, v -> web.evaluateJavascript("(window._showCurrent&&window._showCurrent())||false",
             r -> { if (!"true".equals(r)) toast("لم أجد الآية في هذه الصفحة"); }));
         verseBtn = (android.widget.TextView) bar.getChildAt(bar.getChildCount() - 1);
+        button("تكرار", R.drawable.ic_repeat, v -> repTap());
+        repBtn = (android.widget.TextView) bar.getChildAt(bar.getChildCount() - 1);
         button("الإعدادات", R.drawable.ic_set, v -> settings());
         root.addView(bar);
         android.widget.FrameLayout frame = new android.widget.FrameLayout(this);
@@ -70,6 +73,7 @@ public class MainActivity extends Activity {
         if (android.os.Build.VERSION.SDK_INT >= 33)
             requestPermissions(new String[]{"android.permission.POST_NOTIFICATIONS"}, 1);
         Reminder.schedule(this);
+        UpdateCheck.schedule(this);
         getWindow().getDecorView().setLayoutDirection(View.LAYOUT_DIRECTION_RTL);
 
         final float[] y = new float[1];
@@ -172,6 +176,10 @@ public class MainActivity extends Activity {
         }
         web.loadUrl(start);
         apply();
+        if (UpdateCheck.A_CHECK.equals(getIntent().getAction())) {
+            setIntent(new Intent(this, MainActivity.class));
+            web.postDelayed(this::checkUpdate, 1200);
+        }
     }
 
     static final String SNAP = "(function(){if(location.protocol!=='https:')return null;var c=window._cur,m=window._m,o={u:location.href};"
@@ -262,7 +270,7 @@ public class MainActivity extends Activity {
     float barText() { return 12 * Math.min(130, prefs.getInt("usz", 100)) / 100f; }
 
     boolean on(String k) {
-        return prefs.getBoolean(k, k.equals("resume") || k.equals("fit") || k.equals("autosave") || k.equals("scroll") || k.equals("audio") || k.equals("bar") || k.equals("follow"));
+        return prefs.getBoolean(k, k.equals("resume") || k.equals("fit") || k.equals("autosave") || k.equals("scroll") || k.equals("audio") || k.equals("bar") || k.equals("follow") || k.equals("autoupd"));
     }
 
     void js(String code) { web.evaluateJavascript(code, null); }
@@ -295,6 +303,7 @@ public class MainActivity extends Activity {
         else if (lockUrl == null) lockUrl = web.getUrl();
         follow.setVisibility(on("follow") ? View.VISIBLE : View.GONE);
         verseBtn.setVisibility(vmode() == 2 ? View.VISIBLE : View.GONE);
+        repBtn.setVisibility(on("repbtn") ? View.VISIBLE : View.GONE);
         keepOn(on("keepOn"));
         night();
         web.getSettings().setTextZoom(prefs.getInt("zoom", 100));
@@ -342,6 +351,7 @@ public class MainActivity extends Activity {
         final Sheet s = new Sheet(this, "الإعدادات", on("night"));
         mainSheet = s;
         s.box.addView(s.label("أيام متتالية: " + prefs.getInt("streak", 1), 13, 0xFF8A948F));
+        s.row("بحث في الإعدادات", "‹", () -> searchSheet());
         s.row("أكمل من حيث توقفت", "‹", () -> { s.d.dismiss(); books(); });
         s.row("خطة الختم", "‹", () -> { s.d.dismiss(); plan(); });
         s.section("الأقسام");
@@ -355,16 +365,25 @@ public class MainActivity extends Activity {
         s.show();
     }
 
+    static final String[] CATS = {"المتابعة والعلامات", "الخط والتنسيق", "عرض الآيات وأرقامها", "المظهر والتحكم", "الصوت", "التنزيل والورد اليومي", "البيانات والصيانة"};
+
     void category(int cat, int y) {
-        String[] names = {"المتابعة والعلامات", "الخط والتنسيق", "عرض الآيات وأرقامها", "المظهر والتحكم", "الصوت", "التنزيل والورد اليومي", "البيانات والصيانة"};
-        final Sheet s = new Sheet(this, names[cat], on("night"));
+        final Sheet s = new Sheet(this, CATS[cat], on("night"));
         reopen = () -> {
             int at = s.scrollY();
             s.d.dismiss();
-            mainSheet.d.dismiss();
+            if (mainSheet != null) mainSheet.d.dismiss();
             settings();
             category(cat, at);
         };
+        buildCategory(cat, s);
+        s.show();
+        s.scrollTo(y);
+    }
+
+    /** يبني صفوف قسم واحد داخل الورقة s (ويُستعمل أيضاً للبحث مع تصفية الصفوف). */
+    void buildCategory(int cat, Sheet s) {
+        s.cat = CATS[cat];
         if (cat == 0) {
         s.section("العلامات");
         mode(s, "حفظ عادي", false);
@@ -463,6 +482,11 @@ public class MainActivity extends Activity {
         choice(s, "حجم الرقم داخل الدائرة (100% = تلقائي)", "asz2", new int[]{70, 80, 90, 100, 110, 125, 140}, 100);
         choice(s, "ارتفاع الرقم داخل الدائرة", "ash", new int[]{-30, -20, -10, 0, 10, 20, 30}, 0);
         } else if (cat == 3) {
+        s.section("أوضاع قراءة جاهزة");
+        for (int i = 0; i < PRESETS.length; i++) {
+            final int k = i;
+            s.row(PRESETS[i], "‹", () -> preset(k));
+        }
         s.section("المظهر");
         s.row("لون الخلفية", Theme.NAMES[Theme.get(prefs)], () -> {
             Sheet m = new Sheet(this, "لون الخلفية", on("night"));
@@ -507,6 +531,23 @@ public class MainActivity extends Activity {
         s.section("شريط الصوت");
         sw(s, "إخفاء شريط الصوت في الموقع", "noplayer");
         sw(s, "منع شريط الصوت من تغطية النص", "fit");
+        s.section("تكرار للحفظ");
+        s.row("بداية المقطع (الآن)", "‹", () -> repMark(true));
+        s.row("نهاية المقطع (الآن) وبدء التكرار", "‹", () -> repMark(false));
+        s.row("إيقاف التكرار", "✕", () -> repRun("r.on=false;r.st=0;return 0"));
+        android.widget.TextView[] rn = new android.widget.TextView[1];
+        rn[0] = s.row("عدد مرات التكرار", repName(repN()), () -> {
+            Sheet m = new Sheet(this, "عدد مرات التكرار", on("night"));
+            m.section("اختر");
+            for (int n : REP_COUNTS)
+                m.row(repName(n), n == repN() ? "✓" : "", () -> {
+                    prefs.edit().putInt("repn", n).apply();
+                    rn[0].setText(repName(n));
+                    m.d.dismiss();
+                });
+            m.show();
+        });
+        sw(s, "زر التكرار في الشريط السفلي", "repbtn");
         } else if (cat == 5) {
         s.section("دون إنترنت");
         s.row("تنزيل هذه السورة", "‹", () -> { s.d.dismiss(); Offline.save(this, web); });
@@ -541,16 +582,22 @@ public class MainActivity extends Activity {
         });
         s.row("تحديث الصفحة", "‹", () -> { web.reload(); s.d.dismiss(); });
         s.row("تقرير التشخيص (نسخ)", "‹", () -> { s.d.dismiss(); report(); });
+        s.row("إعادة الإعدادات للوضع الافتراضي", "↻", () -> resetLook());
         }
-        s.show();
-        s.scrollTo(y);
     }
 
     String updateUrl() { return prefs.getString("updurl", AppUpdater.defaultUrl(this)); }
 
     void updateSheet() {
         Sheet s = new Sheet(this, "تحديث التطبيق", on("night"));
+        buildUpdate(s);
+        s.show();
+    }
+
+    void buildUpdate(Sheet s) {
+        s.cat = "تحديث التطبيق";
         s.section("الإصدار المثبَّت " + AppUpdater.installedName(this));
+        sw(s, "فحص التحديث تلقائياً كل يوم", "autoupd");
         s.row("التحقق من تحديث", "‹", () -> { s.d.dismiss(); checkUpdate(); });
         s.row("تثبيت آخر ملف منزَّل", "‹", () -> AppUpdater.install(this));
         s.row("رابط التحديث (مستودع GitHub)", "‹", () -> {
@@ -563,7 +610,6 @@ public class MainActivity extends Activity {
                 .setNegativeButton("إلغاء", null).show();
         });
         s.row("حذف ملفات التحديث", "‹", () -> toast(AppUpdater.deleteDownloaded(this) ? "تم الحذف" : "تعذر الحذف"));
-        s.show();
     }
 
     void checkUpdate() {
@@ -613,6 +659,7 @@ public class MainActivity extends Activity {
     protected void onNewIntent(Intent intent) {
         super.onNewIntent(intent);
         if (UpdateService.A_INSTALL.equals(intent.getAction())) AppUpdater.install(this);
+        else if (UpdateCheck.A_CHECK.equals(intent.getAction())) checkUpdate();
     }
 
     String tfName() {
@@ -633,6 +680,7 @@ public class MainActivity extends Activity {
             prefs.edit().putBoolean(key, c).apply();
             apply();
             if (key.equals("remind")) Reminder.schedule(this);
+            if (key.equals("autoupd")) UpdateCheck.schedule(this);
             if (key.equals("digits") || key.equals("ayah") || key.equals("under")) web.reload();
         });
     }
@@ -990,6 +1038,122 @@ public class MainActivity extends Activity {
                     plan();
                 }).setNegativeButton("إلغاء", null).show());
         s.show();
+    }
+
+    // ---------- بحث الإعدادات ----------
+
+    void searchSheet() {
+        final Sheet s = new Sheet(this, "بحث في الإعدادات", on("night"));
+        final android.widget.EditText q = new android.widget.EditText(this);
+        q.setHint("اكتب مثلاً: تغليظ، خط، صوت، تحديث");
+        q.setSingleLine(true);
+        q.setTextColor(Sheet.text(on("night")));
+        q.setHintTextColor(0xFF8A948F);
+        s.box.addView(q);
+        s.markKeep();
+        final Runnable fill = () -> {
+            String t = q.getText().toString();
+            s.refilter(t);
+            if (Sheet.norm(t).isEmpty()) {
+                s.box.addView(s.label("اكتب كلمة للبحث في كل الإعدادات", 14, 0xFF8A948F));
+                return;
+            }
+            for (int c = 0; c < CATS.length; c++) buildCategory(c, s);
+            s.cat = "عام";
+            s.section("عام");
+            s.row("أكمل من حيث توقفت", "‹", () -> { s.d.dismiss(); books(); });
+            s.row("خطة الختم", "‹", () -> { s.d.dismiss(); plan(); });
+            s.row("تحديث التطبيق", AppUpdater.installedName(this), () -> updateSheet());
+            buildUpdate(s);
+            if (s.empty()) s.box.addView(s.label("لا توجد نتائج", 14, 0xFF8A948F));
+        };
+        reopen = fill;
+        q.addTextChangedListener(new android.text.TextWatcher() {
+            public void beforeTextChanged(CharSequence c, int a, int b, int d) {}
+            public void onTextChanged(CharSequence c, int a, int b, int d) { fill.run(); }
+            public void afterTextChanged(android.text.Editable e) {}
+        });
+        fill.run();
+        s.d.getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_VISIBLE
+            | WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
+        s.show();
+        q.requestFocus();
+    }
+
+    // ---------- أوضاع القراءة وإعادة الضبط ----------
+
+    static final String[] PRESETS = {"ليلي", "خط كبير", "ورقي مريح", "ليلي بخط كبير"};
+
+    // كل ما يخص الشكل فقط؛ العلامات والخطة والتنزيلات والنسخ الاحتياطي لا تُمسّ
+    static final String[] LOOK_KEYS = {"theme", "night", "vsz", "vbw", "tsz", "tbw", "tlh", "tfont", "tjust", "mg", "zoom", "usz",
+        "under", "vmode", "pin", "pinh", "digits", "ayah", "rsz", "r3", "asz2", "ash", "bar", "hide", "follow", "fit", "noplayer", "repbtn"};
+
+    void preset(int k) {
+        SharedPreferences.Editor e = prefs.edit();
+        if (k == 0 || k == 3) e.putInt("theme", 5).putBoolean("night", true);
+        if (k == 2) e.putInt("theme", 1).putBoolean("night", false);
+        if (k == 1 || k == 3) e.putInt("vsz", 150).putInt("tsz", 150).putInt("tlh", 130).putInt("usz", 115);
+        if (k == 2) e.putInt("vsz", 110).putInt("tsz", 110).putInt("tlh", 130);
+        e.apply();
+        apply();
+        toast("طُبّق وضع «" + PRESETS[k] + "»");
+        if (reopen != null) reopen.run();
+    }
+
+    void resetLook() {
+        new AlertDialog.Builder(this).setTitle("إعادة الإعدادات للوضع الافتراضي؟")
+            .setMessage("يعيد الألوان والخطوط والأحجام والأشرطة إلى أصلها. لا يحذف العلامات ولا التنزيلات ولا خطة الختم ولا النسخ الاحتياطي.")
+            .setPositiveButton("إعادة", (d, w) -> {
+                SharedPreferences.Editor e = prefs.edit();
+                for (String key : LOOK_KEYS) e.remove(key);
+                e.apply();
+                apply();
+                web.reload();
+                toast("أُعيدت الإعدادات");
+                if (reopen != null) reopen.run();
+            }).setNegativeButton("إلغاء", null).show();
+    }
+
+    // ---------- تكرار مقطع صوتي للحفظ ----------
+
+    static final int[] REP_COUNTS = {2, 3, 5, 10, 20, 0};
+
+    int repN() { return Math.max(0, prefs.getInt("repn", 3)); }
+
+    String repName(int n) { return n == 0 ? "بلا حد" : n + " مرات"; }
+
+    // يثبّت حالة التكرار ومؤقته في الصفحة مرة واحدة: بداية ونهاية بثواني الصوت، وعدّاد
+    static final String REP = "window._rp=window._rp||{a:0,b:0,n:3,c:0,on:false,st:0};"
+        + "if(!window._rpH){window._rpH=1;setInterval(function(){var r=window._rp,m=window._m;if(!r.on||!m)return;var t=m.currentTime;"
+        + "if(t>=r.b-0.08&&t<r.b+1.5){r.c++;if(r.n>0&&r.c>=r.n){r.on=false;r.st=0;m.pause();return}m.currentTime=r.a;if(m.paused)m.play()}"
+        + "else if(t>=r.b+1.5||t<r.a-1){r.on=false;r.st=0}},80)}";
+
+    void repRun(String body) {
+        web.evaluateJavascript("(function(){var m=window._m;" + REP + "var r=window._rp;if(!m)return -1;" + body + "})()", v -> {
+            int c;
+            try { c = Integer.parseInt(v.trim()); } catch (Exception e) { return; }
+            switch (c) {
+                case -1: toast("شغّل الصوت أولاً"); break;
+                case 0: toast("أُوقف التكرار"); break;
+                case 1: toast("حُددت البداية. اضغط عند نهاية المقطع"); break;
+                case 2: toast("بدأ التكرار: " + repName(repN())); break;
+                case 3: toast("اجعل النهاية بعد البداية بأكثر من نصف ثانية"); break;
+                case 4: toast("حدّد البداية أولاً"); break;
+            }
+        });
+    }
+
+    static final String SET_END = "r.b=m.currentTime;r.n=%d;r.c=0;r.on=true;r.st=2;m.currentTime=r.a;if(m.paused)m.play();return 2";
+
+    void repMark(boolean start) {
+        if (start) repRun("r.on=false;r.a=m.currentTime;r.st=1;return 1");
+        else repRun("if(r.st!==1)return 4;if(m.currentTime<=r.a+0.5)return 3;" + String.format(java.util.Locale.US, SET_END, repN()));
+    }
+
+    // زر الشريط: ضغطة للبداية، ثانية للنهاية وبدء التكرار، ثالثة للإيقاف
+    void repTap() {
+        repRun("if(r.on){r.on=false;r.st=0;return 0}if(r.st!==1){r.a=m.currentTime;r.st=1;return 1}"
+            + "if(m.currentTime<=r.a+0.5)return 3;" + String.format(java.util.Locale.US, SET_END, repN()));
     }
 
     void toast(String t) { Toast.makeText(this, t, Toast.LENGTH_SHORT).show(); }

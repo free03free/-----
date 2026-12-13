@@ -20,6 +20,8 @@
         <service android:name=".PlayService" android:foregroundServiceType="mediaPlayback"/>
         <service android:name=".DownService" android:foregroundServiceType="dataSync"/>
         <service android:name=".UpdateService" android:exported="false" android:foregroundServiceType="dataSync"/>
+        <service android:name=".UpdateCheck" android:exported="false"
+            android:permission="android.permission.BIND_JOB_SERVICE"/>
         <provider android:name=".UpdateProvider" android:authorities="${applicationId}.updates"
             android:exported="false" android:grantUriPermissions="true"/>
         <receiver android:name=".Reminder"/>

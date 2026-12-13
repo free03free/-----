@@ -57,7 +57,7 @@ class Mirror {
         h.setConnectTimeout(20000);
         h.setReadTimeout(20000);
         h.setRequestProperty("Referer", referer);
-        String cookie = CookieManager.getInstance().getCookie(url);
+        String cookie = android.webkit.CookieManager.getInstance().getCookie(url);
         if (cookie != null) h.setRequestProperty("Cookie", cookie);
         try {
             if (h.getResponseCode() != 200) throw new IOException();

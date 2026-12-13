@@ -57,6 +57,7 @@ public class DownService extends Service {
                     h.setReadTimeout(30000);
                     h.setRequestProperty("Accept-Encoding", "identity");
                     h.setRequestProperty("Referer", o.getString("url"));
+                    h.setRequestProperty("User-Agent", android.webkit.WebSettings.getDefaultUserAgent(c));
                     String cookie = android.webkit.CookieManager.getInstance().getCookie(o.getString("audio"));
                     if (cookie != null) h.setRequestProperty("Cookie", cookie);
                     if (have > 0) {

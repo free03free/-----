@@ -267,6 +267,24 @@ public class MainActivity extends Activity {
 
     void js(String code) { web.evaluateJavascript(code, null); }
 
+    // معلومات عن الصفحة والتنزيل لمعرفة سبب الأعطال
+    void report() {
+        web.evaluateJavascript("(function(){var m=window._m||document.querySelector('audio');"
+            + "return{url:location.href,audio:m?m.currentSrc:null,sw:!!(navigator.serviceWorker&&navigator.serviceWorker.controller),"
+            + "words:document.querySelectorAll('[data-source-word-id]').length,ayahButtons:document.querySelectorAll('button.play-ayah[data-sa]').length,"
+            + "res:performance.getEntriesByType('resource').slice(-120).map(function(e){return e.initiatorType+' '+e.name})}})()", page -> {
+            StringBuilder b = new StringBuilder(page).append("\n\nDOWNLOADS\n");
+            java.io.File[] dirs = Offline.root(this).listFiles();
+            if (dirs != null) for (java.io.File dir : dirs)
+                b.append(dir.getName()).append(" : ").append(DownService.status(this, dir))
+                    .append(" : web files ").append(new java.io.File(dir, "web").list() == null ? 0 : new java.io.File(dir, "web").list().length).append('\n');
+            b.append("\nLOG\n").append(log);
+            ((android.content.ClipboardManager) getSystemService(CLIPBOARD_SERVICE))
+                .setPrimaryClip(android.content.ClipData.newPlainText("report", b.toString()));
+            toast("نُسخ التقرير، الصقه في المحادثة");
+        });
+    }
+
     boolean locked() {
         if (on("lock")) toast("التنقل مقفل من الإعدادات");
         return on("lock");
@@ -343,6 +361,7 @@ public class MainActivity extends Activity {
         choice(s, "ارتفاع الآية (مثبتة أو منبثقة)", "pinh", new int[]{20, 30, 40, 50}, 30);
         s.section("التنزيل (دون إنترنت)");
         s.row("تنزيل هذه السورة", "‹", () -> { s.d.dismiss(); Offline.save(this, web); });
+        s.row("تقرير التشخيص (نسخ)", "‹", () -> { s.d.dismiss(); report(); });
         java.io.File[] saved = Offline.root(this).listFiles();
         s.row("إدارة التنزيلات", (saved == null ? 0 : saved.length) + " • " + Offline.mb(Offline.size(Offline.root(this))),
             () -> { s.d.dismiss(); Offline.list(this, on("night")); });

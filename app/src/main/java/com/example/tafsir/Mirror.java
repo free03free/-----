@@ -27,6 +27,7 @@ class Mirror {
     static void save(Context c, File dir, JSONObject o) {
         Context app = c.getApplicationContext();
         android.os.Handler ui = new android.os.Handler(android.os.Looper.getMainLooper());
+        String ua = WebSettings.getDefaultUserAgent(app);
         new Thread(() -> {
             int failed = 0;
             boolean page = false;
@@ -41,7 +42,7 @@ class Mirror {
                 for (String u : urls) {
                     if (!u.startsWith("https://") || u.equals(audio)) continue;
                     try {
-                        fetch(web, u, main);
+                        fetch(web, u, main, ua);
                         if (u.equals(main)) page = true;
                     } catch (Exception e) { failed++; }
                 }
@@ -52,11 +53,12 @@ class Mirror {
         }).start();
     }
 
-    static void fetch(File web, String url, String referer) throws IOException {
+    static void fetch(File web, String url, String referer, String ua) throws IOException {
         HttpURLConnection h = (HttpURLConnection) new URL(url).openConnection();
         h.setConnectTimeout(20000);
         h.setReadTimeout(20000);
         h.setRequestProperty("Referer", referer);
+        h.setRequestProperty("User-Agent", ua);
         String cookie = android.webkit.CookieManager.getInstance().getCookie(url);
         if (cookie != null) h.setRequestProperty("Cookie", cookie);
         try {

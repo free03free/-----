@@ -1014,26 +1014,119 @@ public class MainActivity extends Activity {
         return (int) ((now + java.util.TimeZone.getDefault().getOffset(now)) / 86400000L);
     }
 
+    android.widget.LinearLayout stat(Sheet s, String num, String caption, int color) {
+        android.widget.LinearLayout c = new android.widget.LinearLayout(this);
+        c.setOrientation(android.widget.LinearLayout.VERTICAL);
+        c.setGravity(Gravity.CENTER);
+        android.widget.TextView n = s.label(num, 22, color);
+        n.setTypeface(null, android.graphics.Typeface.BOLD);
+        n.setGravity(Gravity.CENTER);
+        android.widget.TextView t = s.label(caption, 12, 0xFF8A948F);
+        t.setGravity(Gravity.CENTER);
+        c.addView(n);
+        c.addView(t);
+        return c;
+    }
+
     void plan() {
-        Sheet s = new Sheet(this, "خطة الختم", on("night"));
-        int days = prefs.getInt("days", 0), done = prefs.getInt("done", 0);
+        final Sheet s = new Sheet(this, "خطة الختم", on("night"));
+        final int total = 604, today = today();
+        final int days = prefs.getInt("days", 0);
+        final int done = Math.max(0, Math.min(total, prefs.getInt("done", 0)));
         if (days > 0) {
-            int left = Math.max(1, days - (today() - prefs.getInt("start", today())));
-            int daily = (604 - done + left - 1) / left;
-            s.section("أنجزت " + done + " من 604 صفحة (" + done * 100 / 604 + "%) • بقي " + left + " يوماً");
-            s.row("ورد اليوم", daily + " صفحات", () -> {});
-            s.row("أنهيت ورد اليوم", "✓", () -> {
-                if (prefs.getInt("last_done", 0) == today()) { toast("سجلت ورد اليوم"); return; }
-                prefs.edit().putInt("done", Math.min(604, done + daily)).putInt("last_done", today()).apply();
+            int start = prefs.getInt("start", today);
+            int elapsed = Math.max(0, today - start);
+            boolean doneToday = prefs.getInt("last_done", 0) == today;
+            int left = Math.max(1, days - elapsed);
+            int before = doneToday ? Math.min(done, prefs.getInt("prev_done", done)) : done;
+            final int daily = Math.max(0, (total - before + left - 1) / left);
+            int remaining = total - done;
+            int planned = (int) Math.round(total * (double) Math.min(days, elapsed + (doneToday ? 1 : 0)) / days);
+            int diff = done - planned;
+            java.text.SimpleDateFormat f = new java.text.SimpleDateFormat("yyyy/MM/dd", java.util.Locale.US);
+            f.setTimeZone(java.util.TimeZone.getTimeZone("UTC"));
+            String end = f.format(new java.util.Date((long) (start + days - 1) * 86400000L));
+
+            android.widget.LinearLayout card = new android.widget.LinearLayout(this);
+            card.setOrientation(android.widget.LinearLayout.VERTICAL);
+            card.setPadding(s.dp(16), s.dp(14), s.dp(16), s.dp(14));
+            card.setBackground(Sheet.round(Sheet.surface(s.dark), s.dp(18)));
+            card.addView(s.label("ختم في " + days + " يوماً • اليوم " + Math.min(days, elapsed + 1) + " من " + days, 15, Sheet.text(s.dark)));
+            android.widget.ProgressBar bar = new android.widget.ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
+            bar.setMax(total);
+            bar.setProgress(done);
+            bar.setProgressTintList(android.content.res.ColorStateList.valueOf(0xFF3E8E74));
+            android.widget.LinearLayout.LayoutParams bp = new android.widget.LinearLayout.LayoutParams(-1, s.dp(12));
+            bp.topMargin = s.dp(10);
+            card.addView(bar, bp);
+            android.widget.TextView pct = s.label(done * 100 / total + "%  (" + done + " من " + total + " صفحة)", 14, 0xFF3E8E74);
+            pct.setPadding(0, s.dp(6), 0, s.dp(10));
+            card.addView(pct);
+            android.widget.LinearLayout stats = new android.widget.LinearLayout(this);
+            stats.addView(stat(s, String.valueOf(done), "صفحة منجزة", 0xFF3E8E74), new android.widget.LinearLayout.LayoutParams(0, -2, 1));
+            stats.addView(stat(s, String.valueOf(remaining), "صفحة متبقية", 0xFFD98E04), new android.widget.LinearLayout.LayoutParams(0, -2, 1));
+            stats.addView(stat(s, String.valueOf(Math.max(0, days - elapsed - (doneToday ? 1 : 0))), "يوم متبقٍ", 0xFF3B73C4), new android.widget.LinearLayout.LayoutParams(0, -2, 1));
+            card.addView(stats);
+            if (done >= total) {
+                android.widget.TextView fin = s.label("🎉 أتممت الختم، بارك الله فيك", 16, 0xFF3E8E74);
+                fin.setPadding(0, s.dp(12), 0, 0);
+                card.addView(fin);
+            } else {
+                android.widget.TextView w = s.label(doneToday ? "✓ أنهيت ورد اليوم (" + daily + " صفحة)" : "ورد اليوم: " + daily + " صفحة", 17, doneToday ? 0xFF3E8E74 : Sheet.text(s.dark));
+                w.setTypeface(null, android.graphics.Typeface.BOLD);
+                w.setPadding(0, s.dp(12), 0, 0);
+                card.addView(w);
+                String st = diff == 0 ? "على المسار تماماً" : diff > 0 ? "متقدّم بـ " + diff + " صفحة عن الخطة" : "متأخر بـ " + (-diff) + " صفحة عن الخطة";
+                if (elapsed >= days) st = "انتهت المدة، تبقّى " + remaining + " صفحة";
+                card.addView(s.label(st, 13, diff >= 0 && elapsed < days ? 0xFF3E8E74 : 0xFFC0392B));
+            }
+            card.addView(s.label("آخر يوم في الخطة: " + end, 12, 0xFF8A948F));
+            android.widget.LinearLayout.LayoutParams cp = new android.widget.LinearLayout.LayoutParams(-1, -2);
+            cp.topMargin = s.dp(8);
+            s.box.addView(card, cp);
+
+            s.section("الإجراءات");
+            if (doneToday) s.row("تراجع عن ورد اليوم", "↻", () -> {
+                prefs.edit().putInt("done", Math.min(done, prefs.getInt("prev_done", done))).remove("last_done").apply();
                 s.d.dismiss();
                 plan();
             });
+            else if (done < total) s.row("أنهيت ورد اليوم (+" + daily + " صفحة)", "✓", () -> {
+                prefs.edit().putInt("prev_done", done).putInt("done", Math.min(total, done + daily)).putInt("last_done", today).apply();
+                s.d.dismiss();
+                plan();
+            });
+            s.row("تعديل الصفحات المنجزة", done + " صفحة", () -> {
+                android.widget.EditText in = new android.widget.EditText(this);
+                in.setInputType(android.text.InputType.TYPE_CLASS_NUMBER);
+                in.setText(String.valueOf(done));
+                in.setSelectAllOnFocus(true);
+                in.setHint("من 0 إلى " + total);
+                new AlertDialog.Builder(this).setTitle("كم صفحة أنجزت حتى الآن؟").setView(in)
+                    .setPositiveButton("حفظ", (d, w) -> {
+                        int n;
+                        try { n = Integer.parseInt(in.getText().toString().trim()); } catch (NumberFormatException x) { toast("أدخل رقماً صحيحاً"); return; }
+                        prefs.edit().putInt("done", Math.max(0, Math.min(total, n))).remove("last_done").apply();
+                        s.d.dismiss();
+                        plan();
+                    }).setNegativeButton("إلغاء", null).show();
+            });
+            s.row("إلغاء الخطة", "✕", () -> new AlertDialog.Builder(this).setTitle("إلغاء الخطة الحالية؟")
+                .setMessage("سيُحذف تقدّمك في هذه الخطة.")
+                .setPositiveButton("إلغاء الخطة", (d, w) -> {
+                    prefs.edit().remove("days").remove("start").remove("done").remove("last_done").remove("prev_done").apply();
+                    s.d.dismiss();
+                    plan();
+                }).setNegativeButton("رجوع", null).show());
+        } else {
+            s.box.addView(s.label("اختر مدة الختم لتظهر لك الصفحات اليومية والتقدم والمتبقي (المصحف 604 صفحة).", 14, 0xFF8A948F));
         }
-        s.section("خطة جديدة (صفحات المصحف)");
+        s.section(days > 0 ? "خطة جديدة (تستبدل الحالية)" : "ابدأ خطة");
         for (int n : new int[]{30, 60, 90, 180, 365})
-            s.row("ختم في " + n + " يوماً", "‹", () -> new AlertDialog.Builder(this).setTitle("بدء خطة جديدة؟")
+            s.row("ختم في " + n + " يوماً", "≈ " + ((total + n - 1) / n) + " صفحة يومياً", () -> new AlertDialog.Builder(this).setTitle("بدء خطة ختم في " + n + " يوماً؟")
+                .setMessage("ورد اليوم نحو " + ((total + n - 1) / n) + " صفحة من 604.")
                 .setPositiveButton("ابدأ", (d, w) -> {
-                    prefs.edit().putInt("days", n).putInt("start", today()).putInt("done", 0).remove("last_done").apply();
+                    prefs.edit().putInt("days", n).putInt("start", today()).putInt("done", 0).remove("last_done").remove("prev_done").apply();
                     s.d.dismiss();
                     plan();
                 }).setNegativeButton("إلغاء", null).show());

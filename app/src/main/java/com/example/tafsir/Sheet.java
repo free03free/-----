@@ -12,7 +12,6 @@ class Sheet {
     final Activity a;
     final LinearLayout box;
     final boolean dark;
-    LinearLayout card;
     private ScrollView sv;
 
     int scrollY() { return sv == null ? 0 : sv.getScrollY(); }
@@ -46,10 +45,19 @@ class Sheet {
         LinearLayout.LayoutParams h = new LinearLayout.LayoutParams(dp(40), dp(4));
         h.gravity = Gravity.CENTER_HORIZONTAL;
         box.addView(handle, h);
+        LinearLayout top = new LinearLayout(a);
+        top.setGravity(Gravity.CENTER_VERTICAL);
+        top.setPadding(dp(4), dp(10), dp(4), dp(8));
         TextView t = label(title, 21, text(dark));
         t.setTypeface(null, android.graphics.Typeface.BOLD);
-        t.setPadding(dp(4), dp(14), dp(4), dp(4));
-        box.addView(t);
+        top.addView(t, new LinearLayout.LayoutParams(0, -2, 1));
+        TextView back = label("→ رجوع", 15, 0xFFFFFFFF);
+        back.setTypeface(null, android.graphics.Typeface.BOLD);
+        back.setBackground(round(0xFF1E88E5, dp(24)));
+        back.setPadding(dp(18), dp(9), dp(18), dp(9));
+        back.setOnClickListener(x -> d.dismiss());
+        top.addView(back);
+        box.addView(top);
     }
 
     TextView label(String s, int size, int color) {
@@ -60,33 +68,104 @@ class Sheet {
         return t;
     }
 
+    static final int[] ACCENTS = {0xFF00ACC1, 0xFFF59300, 0xFF8E6CD0, 0xFF43A047, 0xFFE5604D};
+    private int group = -1;
+
+    private int accent() { return ACCENTS[Math.max(0, group) % ACCENTS.length]; }
+
+    static int alpha(int color, int al) { return (color & 0x00FFFFFF) | (al << 24); }
+
+    static int mix(int base, int color, float f) {
+        int r = (int) (((base >> 16) & 255) * (1 - f) + ((color >> 16) & 255) * f);
+        int g = (int) (((base >> 8) & 255) * (1 - f) + ((color >> 8) & 255) * f);
+        int b = (int) ((base & 255) * (1 - f) + (color & 255) * f);
+        return 0xFF000000 | (r << 16) | (g << 8) | b;
+    }
+
+    // العنوان، الرمز، الوصف
+    static final String[][] INFO = {
+        {"أكمل من حيث توقفت", "📖", "ارجع إلى آخر موضع قرأته"},
+        {"خطة الختم", "🎯", "وِرد يومي لختم القرآن"},
+        {"المتابعة والعلامات", "🔖", "حفظ الموضع ونوع العلامة"},
+        {"الخط والتنسيق", "🔤", "الأحجام والتغليظ والهوامش"},
+        {"عرض الآيات وأرقامها", "📜", "الشرح تحت الآية ودوائر الأرقام"},
+        {"المظهر والتحكم", "🎨", "الألوان والأشرطة وقفل التمرير"},
+        {"الصوت", "🔊", "السرعة والمؤقت وشريط الصوت"},
+        {"التنزيل والورد اليومي", "📥", "القراءة دون إنترنت والتذكير"},
+        {"البيانات والصيانة", "🧰", "النسخ الاحتياطي ومسح الذاكرة"},
+        {"حفظ عادي", "📌", "يحفظ النص الظاهر على الشاشة"},
+        {"حفظ متقدم (الصفحة وموضع الشرح)", "📍", "يحفظ الكلمة التي وصل إليها الشرح"},
+        {"حجم خط الآيات", "🔠", ""},
+        {"حجم خط الشرح", "🔠", ""},
+        {"تغليظ خط الآيات (0% = بدون)", "✒", ""},
+        {"تغليظ خط الشرح (0% = بدون)", "✒", ""},
+        {"سرعة الصوت", "⏩", ""},
+        {"مؤقت الإيقاف", "⏲", "يوقف الصوت بعد مدة تختارها"},
+        {"لون الخلفية", "🎨", ""},
+        {"عرض الشرح تحت كل آية", "📑", "كل آية ثم شرحها"},
+        {"التذكير", "🔔", "تنبيه يومي بالورد"},
+        {"وقت التذكير", "⏰", ""},
+        {"تنزيل هذه السورة", "⬇", "تقرؤها وتسمعها دون إنترنت"},
+        {"إدارة التنزيلات", "💾", ""},
+        {"قفل التمرير والتنقل", "🔒", "يمنع اللمس العارض"}
+    };
+
     void section(String name) {
-        TextView t = label(name, 13, dark ? 0xFF7FC4AC : GREEN);
-        t.setPadding(dp(8), dp(16), dp(8), dp(6));
+        group++;
+        TextView t = label(name, 14, accent());
+        t.setTypeface(null, android.graphics.Typeface.BOLD);
+        t.setPadding(dp(8), dp(16), dp(8), dp(2));
         box.addView(t);
-        card = null;
+    }
+
+    private TextView circle(String s, int size, int color) {
+        TextView t = label(s, size, color);
+        t.setGravity(Gravity.CENTER);
+        t.setTextDirection(View.TEXT_DIRECTION_LTR);
+        t.setBackground(round(alpha(color, 0x26), dp(30)));
+        return t;
     }
 
     private LinearLayout line(String title) {
-        if (card == null) {
-            card = new LinearLayout(a);
-            card.setOrientation(LinearLayout.VERTICAL);
-            card.setBackground(round(surface(dark), dp(16)));
-            box.addView(card);
-        }
+        int c = accent();
         LinearLayout r = new LinearLayout(a);
         r.setGravity(Gravity.CENTER_VERTICAL);
-        r.setPadding(dp(16), dp(4), dp(16), dp(4));
-        r.setMinimumHeight(dp(54));
-        r.addView(label(title, 16, text(dark)), new LinearLayout.LayoutParams(0, -2, 1));
-        card.addView(r);
+        r.setPadding(dp(14), dp(10), dp(14), dp(10));
+        r.setMinimumHeight(dp(68));
+        GradientDrawable g = round(mix(surface(dark), c, dark ? .08f : .04f), dp(18));
+        g.setStroke(dp(1) + 1, c);
+        r.setBackground(g);
+        String icon = null, about = "";
+        for (String[] i : INFO)
+            if (i[0].equals(title)) { icon = i[1]; about = i[2]; }
+        if (icon != null) {
+            LinearLayout.LayoutParams ip = new LinearLayout.LayoutParams(dp(44), dp(44));
+            ip.setMarginEnd(dp(12));
+            r.addView(circle(icon, 18, c), ip);
+        }
+        LinearLayout words = new LinearLayout(a);
+        words.setOrientation(LinearLayout.VERTICAL);
+        TextView t = label(title, 16, text(dark));
+        t.setTypeface(null, android.graphics.Typeface.BOLD);
+        words.addView(t);
+        if (!about.isEmpty()) words.addView(label(about, 13, 0xFF8A948F));
+        r.addView(words, new LinearLayout.LayoutParams(0, -2, 1));
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, -2);
+        lp.topMargin = dp(8);
+        box.addView(r, lp);
         return r;
     }
 
     TextView row(String title, String value, Runnable action) {
         LinearLayout r = line(title);
-        TextView v = label(value, 14, 0xFF8A948F);
-        r.addView(v);
+        boolean symbol = value.length() == 1 && "‹›✓✕↻⏸▶".contains(value);
+        TextView v = label(symbol ? "" : value, 14, accent());
+        ((LinearLayout) r.getChildAt(r.getChildCount() - 1)).addView(v, new LinearLayout.LayoutParams(-2, -2));
+        if (!value.isEmpty()) {
+            LinearLayout.LayoutParams cp = new LinearLayout.LayoutParams(dp(36), dp(36));
+            cp.setMarginStart(dp(10));
+            r.addView(circle(symbol ? value : "‹", 18, accent()), cp);
+        }
         r.setOnClickListener(x -> action.run());
         return v;
     }

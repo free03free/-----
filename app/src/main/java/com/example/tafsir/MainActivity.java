@@ -13,6 +13,13 @@ public class MainActivity extends Activity {
     static final String HOME = "https://read.tafsir.one";
     static MainActivity current;
     WebView web;
+    String folder = "";
+    static final String[] FOLDERS = {"عام", "للمراجعة", "للتدبر", "للحفظ"};
+    static final int[] COLORS = {0xFF3E8E74, 0xFFD98E04, 0xFF3B73C4, 0xFF9B59B6};
+    final Runnable showBar = () -> this.bar.setVisibility(on("bar") ? View.VISIBLE : View.GONE);
+    JSONObject pending;
+    android.widget.ProgressBar progress;
+    android.widget.ImageView fab;
     final StringBuilder log = new StringBuilder();
     android.widget.LinearLayout bar;
     final android.os.Handler timer = new android.os.Handler();
@@ -28,24 +35,52 @@ public class MainActivity extends Activity {
         android.widget.LinearLayout root = new android.widget.LinearLayout(this);
         root.setOrientation(android.widget.LinearLayout.VERTICAL);
         root.addView(web, new android.widget.LinearLayout.LayoutParams(-1, 0, 1));
+        progress = new android.widget.ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
+        root.addView(progress, 0, new android.widget.LinearLayout.LayoutParams(-1, 8));
         bar = new android.widget.LinearLayout(this);
-        button("العلامات", v -> showMarks());
-        button("＋ علامة", v -> addMark());
-        button("الإعدادات", v -> settings());
+        bar.setElevation(16);
+        button("الرئيسية", R.drawable.ic_home, v -> web.loadUrl(HOME));
+        button("العلامات", R.drawable.ic_marks, v -> showMarks());
+        button("إضافة علامة", R.drawable.ic_add, v -> addMark());
+        button("مشاركة", R.drawable.ic_share, v -> share());
+        button("الإعدادات", R.drawable.ic_set, v -> settings());
         root.addView(bar);
-        setContentView(root);
+        android.widget.FrameLayout frame = new android.widget.FrameLayout(this);
+        frame.addView(root);
+        fab = new android.widget.ImageView(this);
+        fab.setImageResource(R.drawable.ic_set);
+        fab.setColorFilter(0xFFFFFFFF);
+        fab.setBackground(Sheet.round(Sheet.GREEN, 200));
+        fab.setPadding(28, 28, 28, 28);
+        fab.setOnClickListener(v -> settings());
+        android.widget.FrameLayout.LayoutParams fp = new android.widget.FrameLayout.LayoutParams(130, 130, Gravity.BOTTOM | Gravity.LEFT);
+        fp.setMargins(32, 0, 0, 160);
+        frame.addView(fab, fp);
+        setContentView(frame);
         if (android.os.Build.VERSION.SDK_INT >= 33)
             requestPermissions(new String[]{"android.permission.POST_NOTIFICATIONS"}, 1);
         Reminder.schedule(this);
         getWindow().getDecorView().setLayoutDirection(View.LAYOUT_DIRECTION_RTL);
 
+        final float[] y = new float[1];
+        web.setOnTouchListener((v, e) -> {
+            if (!on("hide") || !on("bar")) return false;
+            if (e.getAction() == MotionEvent.ACTION_DOWN) { y[0] = e.getY(); timer.removeCallbacks(showBar); }
+            else if (e.getAction() == MotionEvent.ACTION_MOVE && y[0] - e.getY() > 80) bar.setVisibility(View.GONE);
+            else if (e.getAction() == MotionEvent.ACTION_UP) timer.postDelayed(showBar, 1500);
+            return false;
+        });
         WebSettings s = web.getSettings();
         s.setJavaScriptEnabled(true);
         s.setDomStorageEnabled(true);
         s.setDatabaseEnabled(true);
-        s.setUserAgentString(s.getUserAgentString().replace("; wv", "").replace("Version/4.0 ", ""));
         CookieManager.getInstance().setAcceptCookie(true);
         web.setWebChromeClient(new WebChromeClient() {
+            @Override
+            public void onProgressChanged(WebView v, int p) {
+                progress.setProgress(p);
+                progress.setVisibility(p < 100 ? View.VISIBLE : View.GONE);
+            }
             @Override
             public boolean onConsoleMessage(ConsoleMessage m) {
                 if (log.length() < 3000) log.append(m.message()).append('\n');
@@ -67,9 +102,24 @@ public class MainActivity extends Activity {
                 return true;
             }
             @Override
-            public void doUpdateVisitedHistory(WebView v, String url, boolean reload) { save(url); }
+            public void onReceivedError(WebView v, WebResourceRequest r, WebResourceError e) {
+                String m = e.getDescription() + " : " + r.getUrl();
+                log.append(m).append('\n');
+                if (r.isForMainFrame()) toast(m);
+            }
             @Override
-            public void onPageFinished(WebView v, String url) { apply(); }
+            public void onReceivedSslError(WebView v, SslErrorHandler h, android.net.http.SslError e) {
+                h.cancel();
+                log.append("SSL " + e.getPrimaryError() + " : " + e.getUrl()).append('\n');
+                toast("خطأ في شهادة الأمان، تأكد من تاريخ الهاتف والشبكة");
+            }
+            @Override
+            public void doUpdateVisitedHistory(WebView v, String url, boolean reload) { save(url); remember(url, v.getTitle()); }
+            @Override
+            public void onPageFinished(WebView v, String url) {
+                apply();
+                if (pending != null) { jump(pending); pending = null; }
+            }
         });
         web.loadUrl(on("resume") ? prefs.getString("last", HOME) : HOME);
         apply();
@@ -90,23 +140,19 @@ public class MainActivity extends Activity {
         if (web.canGoBack()) web.goBack(); else super.onBackPressed();
     }
 
-    @Override
-    public boolean onCreateOptionsMenu(Menu m) {
-        m.add(0, 0, 0, "الرئيسية"); m.add(0, 1, 1, "تحديث"); m.add(0, 2, 2, "الإعدادات");
-        return true;
-    }
-
-    @Override
-    public boolean onOptionsItemSelected(MenuItem item) {
-        if (item.getItemId() == 0) web.loadUrl(HOME);
-        else if (item.getItemId() == 1) web.reload();
-        else settings();
-        return true;
-    }
-
-    void button(String text, View.OnClickListener l) {
-        android.widget.Button b = new android.widget.Button(this);
+    void button(String text, int icon, View.OnClickListener l) {
+        android.widget.TextView b = new android.widget.TextView(this);
         b.setText(text);
+        b.setTextSize(12);
+        b.setGravity(Gravity.CENTER);
+        b.setTextColor(0xFF3E8E74);
+        android.graphics.drawable.Drawable d = getDrawable(icon).mutate();
+        d.setTint(0xFF3E8E74);
+        b.setCompoundDrawablesWithIntrinsicBounds(null, d, null, null);
+        b.setPadding(0, 18, 0, 14);
+        android.util.TypedValue t = new android.util.TypedValue();
+        getTheme().resolveAttribute(android.R.attr.selectableItemBackground, t, true);
+        b.setBackgroundResource(t.resourceId);
         b.setOnClickListener(l);
         bar.addView(b, new android.widget.LinearLayout.LayoutParams(0, -2, 1));
     }
@@ -122,7 +168,9 @@ public class MainActivity extends Activity {
         night();
         web.getSettings().setTextZoom(prefs.getInt("zoom", 100));
         bar.setVisibility(on("bar") ? View.VISIBLE : View.GONE);
-        js("window._o={scroll:" + on("scroll") + ",audio:" + on("audio") + ",rate:" + prefs.getInt("rate", 100) / 100.0 + "};"
+        fab.setVisibility(on("bar") ? View.GONE : View.VISIBLE);
+        bar.setBackgroundColor(Sheet.surface(on("night")));
+        js("if(location.protocol==='https:'){window._o={scroll:" + on("scroll") + ",audio:" + on("audio") + ",rate:" + prefs.getInt("rate", 100) / 100.0 + "};"
             + "if(window._m)window._m.playbackRate=window._o.rate;"
             + "if(!window._h){window._h=1;var P=HTMLMediaElement.prototype,play=P.play;"
             + "P.play=function(){var m=this;window._m=m;if(!m._h){m._h=1;"
@@ -136,90 +184,104 @@ public class MainActivity extends Activity {
             + "var y=+localStorage.getItem('_s'+location.href);if(window._o.scroll&&y)setTimeout(function(){"
             + "var best=document.scrollingElement;document.querySelectorAll('*').forEach(function(x){"
             + "if(/auto|scroll/.test(getComputedStyle(x).overflowY)&&x.scrollHeight-x.clientHeight>best.scrollHeight-best.clientHeight)best=x});"
-            + "best.scrollTop=y},1500)}");
+            + "best.scrollTop=y},1500)}}");
     }
 
     void settings() {
-        android.widget.LinearLayout box = new android.widget.LinearLayout(this);
-        box.setOrientation(android.widget.LinearLayout.VERTICAL);
-        box.setPadding(40, 20, 40, 20);
-        toggle(box, "فتح آخر صفحة", "resume");
-        toggle(box, "حفظ موضع التمرير", "scroll");
-        toggle(box, "حفظ دقيقة الصوت", "audio");
-        toggle(box, "التشغيل في الخلفية", "background");
-        toggle(box, "الوضع الليلي", "night");
-        toggle(box, "إبقاء الشاشة مضاءة", "keepOn");
-        toggle(box, "الشريط السفلي", "bar");
-        toggle(box, "تذكير الورد اليومي", "remind");
-        item(box, "وقت التذكير", () -> new TimePickerDialog(this, (v, h, m) -> {
+        Sheet s = new Sheet(this, "الإعدادات", on("night"));
+        s.box.addView(s.label("أيام متتالية: " + prefs.getInt("streak", 1), 13, 0xFF8A948F));
+        s.section("القراءة");
+        s.row("أكمل من حيث توقفت", "‹", () -> { s.d.dismiss(); books(); });
+        s.row("خطة الختم", "‹", () -> { s.d.dismiss(); plan(); });
+        sw(s, "إخفاء الشريط أثناء التمرير", "hide");
+        s.section("المتابعة");
+        sw(s, "فتح آخر صفحة", "resume");
+        sw(s, "حفظ موضع التمرير", "scroll");
+        sw(s, "حفظ دقيقة الصوت", "audio");
+        s.section("الصوت");
+        sw(s, "التشغيل في الخلفية", "background");
+        choice(s, "سرعة الصوت", "rate", new int[]{75, 100, 125, 150, 200});
+        s.row("مؤقت الإيقاف", "‹", () -> {
+            Sheet m = new Sheet(this, "مؤقت الإيقاف", on("night"));
+            m.section("إيقاف الصوت بعد");
+            for (int min : new int[]{0, 10, 20, 30, 60})
+                m.row(min == 0 ? "بدون مؤقت" : min + " دقيقة", "", () -> {
+                    timer.removeCallbacks(sleep);
+                    if (min > 0) timer.postDelayed(sleep, min * 60000L);
+                    m.d.dismiss();
+                    toast("تم");
+                });
+            m.show();
+        });
+        s.section("المظهر");
+        s.toggle("الوضع الليلي", on("night"), c -> {
+            prefs.edit().putBoolean("night", c).apply();
+            apply();
+            s.d.dismiss();
+            settings();
+        });
+        choice(s, "حجم الخط", "zoom", new int[]{80, 100, 120, 140, 170});
+        sw(s, "إبقاء الشاشة مضاءة", "keepOn");
+        sw(s, "الشريط السفلي", "bar");
+        s.section("الورد اليومي");
+        sw(s, "التذكير", "remind");
+        android.widget.TextView[] time = new android.widget.TextView[1];
+        time[0] = s.row("وقت التذكير", clock(), () -> new TimePickerDialog(this, (v, h, m) -> {
             prefs.edit().putInt("hour", h).putInt("minute", m).apply();
             Reminder.schedule(this);
+            time[0].setText(clock());
         }, prefs.getInt("hour", 20), prefs.getInt("minute", 0), true).show());
-        item(box, "حجم الخط", () -> choose("zoom", new int[]{80, 100, 120, 140, 170}, "%"));
-        item(box, "سرعة الصوت", () -> choose("rate", new int[]{75, 100, 125, 150, 200}, "%"));
-        item(box, "مؤقت الإيقاف", () -> {
-            int[] mins = {0, 10, 20, 30, 60};
-            new AlertDialog.Builder(this).setItems(new String[]{"إلغاء المؤقت", "10 دقائق", "20 دقيقة", "30 دقيقة", "60 دقيقة"}, (d, i) -> {
-                timer.removeCallbacks(sleep);
-                if (i > 0) timer.postDelayed(sleep, mins[i] * 60000L);
-            }).show();
+        s.section("البيانات");
+        s.row("النسخ التلقائي", prefs.contains("autouri") ? "مفعّل" : "اختر ملفاً", () -> {
+            if (prefs.contains("autouri")) { prefs.edit().remove("autouri").apply(); toast("تم الإيقاف"); s.d.dismiss(); }
+            else { s.d.dismiss(); pick(Intent.ACTION_CREATE_DOCUMENT, 12); }
         });
-        item(box, "فحص المتصفح", () -> web.evaluateJavascript(
-            "(function(){var r=[navigator.userAgent];"
-            + "try{localStorage.setItem('_x','1');r.push('localStorage: ok')}catch(e){r.push('localStorage: '+e)}"
-            + "['indexedDB','caches','BroadcastChannel','ResizeObserver','structuredClone'].forEach(function(k){r.push(k+': '+(k in window))});"
-            + "r.push('serviceWorker: '+('serviceWorker' in navigator));r.push('storage: '+!!navigator.storage);"
-            + "return r.join(' | ')})()", value -> {
-                android.widget.TextView t = new android.widget.TextView(this);
-                t.setText(value + "\n\n" + log);
-                t.setTextIsSelectable(true);
-                t.setPadding(30, 20, 30, 20);
-                android.widget.ScrollView sv = new android.widget.ScrollView(this);
-                sv.addView(t);
-                new AlertDialog.Builder(this).setTitle("فحص المتصفح").setView(sv).setPositiveButton("تم", null).show();
-            }));
-        item(box, "تصدير نسخة احتياطية", () -> pick(Intent.ACTION_CREATE_DOCUMENT, 10));
-        item(box, "استعادة نسخة احتياطية", () -> pick(Intent.ACTION_OPEN_DOCUMENT, 11));
-        item(box, "حذف كل العلامات", () -> new AlertDialog.Builder(this).setTitle("حذف كل العلامات؟")
+        s.row("تصدير نسخة احتياطية", "‹", () -> pick(Intent.ACTION_CREATE_DOCUMENT, 10));
+        s.row("استعادة نسخة احتياطية", "‹", () -> pick(Intent.ACTION_OPEN_DOCUMENT, 11));
+        s.row("حذف كل العلامات", "‹", () -> new AlertDialog.Builder(this).setTitle("حذف كل العلامات؟")
             .setPositiveButton("حذف", (d, w) -> store(new JSONArray())).setNegativeButton("إلغاء", null).show());
-        android.widget.ScrollView scroll = new android.widget.ScrollView(this);
-        scroll.addView(box);
-        new AlertDialog.Builder(this).setTitle("الإعدادات — أيام متتالية: " + prefs.getInt("streak", 1))
-            .setView(scroll).setPositiveButton("تم", null).show();
+        s.row("مسح ذاكرة الموقع", "‹", () -> {
+            web.clearCache(true);
+            WebStorage.getInstance().deleteAllData();
+            prefs.edit().remove("last").apply();
+            web.loadUrl(HOME);
+            s.d.dismiss();
+        });
+        s.row("تحديث الصفحة", "‹", () -> { web.reload(); s.d.dismiss(); });
+        s.show();
     }
 
-    void toggle(android.widget.LinearLayout box, String text, String key) {
-        android.widget.Switch s = new android.widget.Switch(this);
-        s.setText(text);
-        s.setPadding(0, 24, 0, 24);
-        s.setChecked(on(key));
-        s.setOnCheckedChangeListener((v, c) -> {
+    String clock() {
+        return String.format(java.util.Locale.US, "%02d:%02d", prefs.getInt("hour", 20), prefs.getInt("minute", 0));
+    }
+
+    void sw(Sheet s, String title, String key) {
+        s.toggle(title, on(key), c -> {
             prefs.edit().putBoolean(key, c).apply();
             apply();
             if (key.equals("remind")) Reminder.schedule(this);
         });
-        box.addView(s);
     }
 
-    void item(android.widget.LinearLayout box, String text, Runnable r) {
-        android.widget.Button b = new android.widget.Button(this);
-        b.setText(text);
-        b.setOnClickListener(v -> r.run());
-        box.addView(b);
-    }
-
-    void choose(String key, int[] values, String unit) {
-        String[] names = new String[values.length];
-        for (int i = 0; i < values.length; i++) names[i] = values[i] + unit;
-        new AlertDialog.Builder(this).setItems(names, (d, i) -> {
-            prefs.edit().putInt(key, values[i]).apply();
-            apply();
-        }).show();
+    void choice(Sheet s, String title, String key, int[] values) {
+        android.widget.TextView[] shown = new android.widget.TextView[1];
+        shown[0] = s.row(title, prefs.getInt(key, 100) + "%", () -> {
+            Sheet m = new Sheet(this, title, on("night"));
+            m.section("اختر");
+            for (int n : values)
+                m.row(n + "%", n == prefs.getInt(key, 100) ? "✓" : "", () -> {
+                    prefs.edit().putInt(key, n).apply();
+                    apply();
+                    shown[0].setText(n + "%");
+                    m.d.dismiss();
+                });
+            m.show();
+        });
     }
 
     void pick(String action, int code) {
         Intent i = new Intent(action).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*");
-        if (code == 10) i.putExtra(Intent.EXTRA_TITLE, "tafsir-backup.json");
+        if (code != 11) i.putExtra(Intent.EXTRA_TITLE, "tafsir-backup.json");
         startActivityForResult(i, code);
     }
 
@@ -227,10 +289,12 @@ public class MainActivity extends Activity {
     protected void onActivityResult(int code, int result, Intent data) {
         if (result != RESULT_OK || data == null) return;
         try {
-            if (code == 10) {
-                try (java.io.OutputStream out = getContentResolver().openOutputStream(data.getData(), "wt")) {
-                    out.write(new JSONObject(prefs.getAll()).toString().getBytes("UTF-8"));
-                }
+            if (code == 12) {
+                getContentResolver().takePersistableUriPermission(data.getData(), Intent.FLAG_GRANT_WRITE_URI_PERMISSION);
+                prefs.edit().putString("autouri", data.getData().toString()).apply();
+                backup(data.getData());
+            } else if (code == 10) {
+                backup(data.getData());
             } else {
                 String text;
                 try (java.util.Scanner in = new java.util.Scanner(getContentResolver().openInputStream(data.getData()), "UTF-8")) {
@@ -241,6 +305,8 @@ public class MainActivity extends Activity {
                 for (java.util.Iterator<String> it = o.keys(); it.hasNext(); ) {
                     String k = it.next();
                     Object v = o.get(k);
+                    if (k.equals("autouri")) continue;
+                    if (k.equals("day")) { e.putLong(k, o.getLong(k)); continue; }
                     if (v instanceof Boolean) e.putBoolean(k, (Boolean) v);
                     else if (v instanceof Integer) e.putInt(k, (Integer) v);
                     else if (v instanceof Long) e.putLong(k, (Long) v);
@@ -267,6 +333,10 @@ public class MainActivity extends Activity {
     @Override
     protected void onStop() {
         super.onStop();
+        if (prefs.contains("autouri")) {
+            try { backup(android.net.Uri.parse(prefs.getString("autouri", ""))); }
+            catch (Exception e) { toast("تعذر النسخ التلقائي"); }
+        }
         if (on("background") && !isFinishing()) {
             Intent i = new Intent(this, PlayService.class);
             if (android.os.Build.VERSION.SDK_INT >= 26) startForegroundService(i); else startService(i);
@@ -300,28 +370,216 @@ public class MainActivity extends Activity {
     void store(JSONArray a) { prefs.edit().putString("marks", a.toString()).apply(); }
 
     void addMark() {
-        final android.widget.EditText name = new android.widget.EditText(this);
-        name.setText(web.getTitle());
-        final String url = web.getUrl();
-        new AlertDialog.Builder(this).setTitle("اسم العلامة").setView(name)
+        web.evaluateJavascript("(function(){var s=String(getSelection()).trim();"
+            + "[.25,.35,.45,.55].forEach(function(y){if(s)return;var e=document.elementFromPoint(innerWidth/2,innerHeight*y);"
+            + "var t=e&&e.innerText&&e.innerText.trim();if(t&&t.length>15&&t.length<1500)s=t});"
+            + "var m=window._m;return{u:location.href,s:s.slice(0,160),a:m?Math.floor(m.currentTime):0,src:m?m.currentSrc:''}})()", value -> {
+                try {
+                    JSONObject o = new JSONObject(value);
+                    String snip = o.optString("s").replaceAll("\\s+", " ");
+                    o.put("t", snip.length() > 30 ? snip.substring(0, 30) + "…" : snip.isEmpty() ? "علامة" : snip);
+                    o.put("d", new java.text.SimpleDateFormat("yyyy/MM/dd HH:mm", java.util.Locale.US).format(new java.util.Date()));
+                    edit(marks(), -1, o);
+                } catch (JSONException e) { toast("انتظر اكتمال تحميل الصفحة"); }
+            });
+    }
+
+    void edit(JSONArray a, int index, JSONObject o) {
+        android.widget.LinearLayout box = new android.widget.LinearLayout(this);
+        box.setOrientation(android.widget.LinearLayout.VERTICAL);
+        box.setPadding(48, 16, 48, 0);
+        android.widget.EditText name = new android.widget.EditText(this);
+        name.setHint("اسم العلامة");
+        name.setText(o.optString("t"));
+        android.widget.EditText note = new android.widget.EditText(this);
+        note.setHint("ملاحظة (اختياري)");
+        note.setText(o.optString("n"));
+        box.addView(name);
+        box.addView(note);
+        android.widget.Spinner sp = new android.widget.Spinner(this);
+        sp.setAdapter(new android.widget.ArrayAdapter<>(this, android.R.layout.simple_spinner_dropdown_item, FOLDERS));
+        sp.setSelection(o.optInt("f"));
+        box.addView(sp);
+        new AlertDialog.Builder(this).setTitle(index < 0 ? "علامة جديدة" : "تعديل العلامة").setView(box)
             .setPositiveButton("حفظ", (d, w) -> {
                 try {
-                    store(marks().put(new JSONObject().put("t", name.getText().toString()).put("u", url)));
+                    o.put("t", name.getText().toString()).put("n", note.getText().toString()).put("f", sp.getSelectedItemPosition());
+                    if (index < 0) a.put(o); else a.put(index, o);
+                    store(a);
+                    toast("تم الحفظ");
                 } catch (JSONException e) { toast("تعذر الحفظ"); }
             }).setNegativeButton("إلغاء", null).show();
     }
 
+    String time(int sec) {
+        return String.format(java.util.Locale.US, "%d:%02d", sec / 60, sec % 60);
+    }
+
+    void jump(JSONObject o) {
+        js("(function(o){if(o.src&&o.a){localStorage.setItem('_t'+o.src,o.a);var m=window._m;if(m&&m.currentSrc===o.src)m.currentTime=o.a}"
+            + "var k=(o.s||'').replace(/\\s+/g,'').slice(0,50),n=0;if(!k)return;"
+            + "function go(){var best,len=1e9;document.querySelectorAll('body *').forEach(function(e){"
+            + "var t=e.textContent.replace(/\\s+/g,'');if(t.length<len&&t.indexOf(k)>=0){best=e;len=t.length}});"
+            + "if(best){best.scrollIntoView({block:'center'});best.style.outline='3px solid #3E8E74';"
+            + "setTimeout(function(){best.style.outline=''},3000)}else if(++n<10)setTimeout(go,800)}"
+            + "setTimeout(go,2000)})(" + o.toString() + ")");
+    }
+
     void showMarks() {
-        final JSONArray a = marks();
-        if (a.length() == 0) { toast("لا توجد علامات"); return; }
-        String[] names = new String[a.length()];
-        for (int i = 0; i < a.length(); i++) names[i] = a.optJSONObject(i).optString("t");
-        new AlertDialog.Builder(this).setTitle("العلامات").setItems(names, (d, i) ->
-            new AlertDialog.Builder(this).setTitle(names[i])
-                .setPositiveButton("فتح", (x, w) -> web.loadUrl(a.optJSONObject(i).optString("u")))
-                .setNegativeButton("حذف", (x, w) -> { a.remove(i); store(a); })
-                .show()
-        ).show();
+        Sheet s = new Sheet(this, "العلامات (" + marks().length() + ")", on("night"));
+        android.widget.EditText search = new android.widget.EditText(this);
+        search.setHint("ابحث في العلامات");
+        search.setSingleLine(true);
+        search.setTextColor(Sheet.text(on("night")));
+        search.setHintTextColor(0xFF8A948F);
+        s.box.addView(search);
+        s.section("المجلد");
+        android.widget.TextView[] chosen = new android.widget.TextView[1];
+        chosen[0] = s.row("عرض", folder.isEmpty() ? "الكل" : folder, () -> {
+            int next = folder.isEmpty() ? 0 : java.util.Arrays.asList(FOLDERS).indexOf(folder) + 1;
+            folder = next < FOLDERS.length ? FOLDERS[next] : "";
+            s.d.dismiss();
+            showMarks();
+        });
+        android.widget.LinearLayout list = new android.widget.LinearLayout(this);
+        list.setOrientation(android.widget.LinearLayout.VERTICAL);
+        s.box.addView(list);
+        fill(s, list, "");
+        search.addTextChangedListener(new android.text.TextWatcher() {
+            public void beforeTextChanged(CharSequence c, int a, int b, int d) {}
+            public void onTextChanged(CharSequence c, int a, int b, int d) { fill(s, list, c.toString().trim()); }
+            public void afterTextChanged(android.text.Editable e) {}
+        });
+        s.show();
+    }
+
+    void fill(Sheet s, android.widget.LinearLayout list, String query) {
+        list.removeAllViews();
+        JSONArray a = marks();
+        for (int i = a.length() - 1; i >= 0; i--) {
+            final int index = i;
+            JSONObject o = a.optJSONObject(i);
+            if (!(o.optString("t") + o.optString("s") + o.optString("n")).contains(query)) continue;
+            int f = o.optInt("f");
+            if (!folder.isEmpty() && !folder.equals(FOLDERS[f])) continue;
+            android.widget.LinearLayout card = new android.widget.LinearLayout(this);
+            card.setOrientation(android.widget.LinearLayout.VERTICAL);
+            card.setPadding(s.dp(16), s.dp(12), s.dp(16), s.dp(8));
+            card.setBackground(Sheet.round(Sheet.surface(s.dark), s.dp(16)));
+            android.widget.TextView title = s.label(o.optString("t"), 17, Sheet.text(s.dark));
+            title.setTypeface(null, android.graphics.Typeface.BOLD);
+            title.setTextColor(COLORS[f]);
+            card.addView(title);
+            card.addView(s.label(FOLDERS[f], 12, COLORS[f]));
+            if (!o.optString("s").isEmpty()) {
+                android.widget.TextView snip = s.label(o.optString("s"), 14, 0xFF8A948F);
+                snip.setMaxLines(2);
+                snip.setEllipsize(android.text.TextUtils.TruncateAt.END);
+                card.addView(snip);
+            }
+            if (!o.optString("n").isEmpty()) card.addView(s.label("📝 " + o.optString("n"), 14, Sheet.text(s.dark)));
+            String info = o.optString("d");
+            if (o.optInt("a") > 0) info += "  •  الصوت " + time(o.optInt("a"));
+            card.addView(s.label(info, 12, 0xFF8A948F));
+            android.widget.LinearLayout actions = new android.widget.LinearLayout(this);
+            android.widget.TextView change = s.label("تعديل", 14, 0xFF3E8E74);
+            change.setPadding(0, s.dp(10), s.dp(12), s.dp(6));
+            change.setOnClickListener(v -> { s.d.dismiss(); edit(marks(), index, marks().optJSONObject(index)); });
+            android.widget.TextView del = s.label("حذف", 14, 0xFFC0392B);
+            del.setPadding(s.dp(12), s.dp(10), s.dp(12), s.dp(6));
+            del.setOnClickListener(v -> new AlertDialog.Builder(this).setTitle("حذف العلامة؟")
+                .setPositiveButton("حذف", (d, w) -> { JSONArray m = marks(); m.remove(index); store(m); fill(s, list, query); })
+                .setNegativeButton("إلغاء", null).show());
+            actions.addView(change);
+            actions.addView(del);
+            card.addView(actions);
+            card.setOnClickListener(v -> {
+                s.d.dismiss();
+                if (o.optString("u").equals(web.getUrl())) jump(o);
+                else { pending = o; web.loadUrl(o.optString("u")); }
+            });
+            android.widget.LinearLayout.LayoutParams lp = new android.widget.LinearLayout.LayoutParams(-1, -2);
+            lp.topMargin = s.dp(10);
+            list.addView(card, lp);
+        }
+        if (list.getChildCount() == 0) list.addView(s.label("لا توجد علامات", 14, 0xFF8A948F));
+    }
+
+    void backup(Uri uri) throws java.io.IOException {
+        try (java.io.OutputStream out = getContentResolver().openOutputStream(uri, "wt")) {
+            out.write(new JSONObject(prefs.getAll()).toString().getBytes("UTF-8"));
+        }
+    }
+
+    JSONObject bookMap() {
+        try { return new JSONObject(prefs.getString("books", "{}")); }
+        catch (JSONException e) { return new JSONObject(); }
+    }
+
+    void remember(String url, String title) {
+        if (url == null || !url.startsWith(HOME)) return;
+        Uri u = Uri.parse(url);
+        String key = !u.getPathSegments().isEmpty() ? u.getPathSegments().get(0)
+            : u.getFragment() != null ? u.getFragment().replaceFirst("^/", "").split("/")[0] : "";
+        if (key.isEmpty()) return;
+        try {
+            prefs.edit().putString("books", bookMap().put(key, new JSONObject().put("u", url)
+                .put("t", title == null || title.isEmpty() ? key : title)).toString()).apply();
+        } catch (JSONException e) { log.append(e.getMessage()); }
+    }
+
+    void books() {
+        Sheet s = new Sheet(this, "أكمل من حيث توقفت", on("night"));
+        JSONObject all = bookMap();
+        s.section(all.length() == 0 ? "افتح تفسيراً ليظهر هنا" : "التفاسير");
+        for (java.util.Iterator<String> it = all.keys(); it.hasNext(); ) {
+            String key = it.next();
+            JSONObject b = all.optJSONObject(key);
+            s.row(b.optString("t"), key, () -> { s.d.dismiss(); web.loadUrl(b.optString("u")); });
+        }
+        s.show();
+    }
+
+    int today() {
+        long now = System.currentTimeMillis();
+        return (int) ((now + java.util.TimeZone.getDefault().getOffset(now)) / 86400000L);
+    }
+
+    void plan() {
+        Sheet s = new Sheet(this, "خطة الختم", on("night"));
+        int days = prefs.getInt("days", 0), done = prefs.getInt("done", 0);
+        if (days > 0) {
+            int left = Math.max(1, days - (today() - prefs.getInt("start", today())));
+            int daily = (604 - done + left - 1) / left;
+            s.section("أنجزت " + done + " من 604 صفحة (" + done * 100 / 604 + "%) • بقي " + left + " يوماً");
+            s.row("ورد اليوم", daily + " صفحات", () -> {});
+            s.row("أنهيت ورد اليوم", "✓", () -> {
+                if (prefs.getInt("last_done", 0) == today()) { toast("سجلت ورد اليوم"); return; }
+                prefs.edit().putInt("done", Math.min(604, done + daily)).putInt("last_done", today()).apply();
+                s.d.dismiss();
+                plan();
+            });
+        }
+        s.section("خطة جديدة (صفحات المصحف)");
+        for (int n : new int[]{30, 60, 90, 180, 365})
+            s.row("ختم في " + n + " يوماً", "‹", () -> new AlertDialog.Builder(this).setTitle("بدء خطة جديدة؟")
+                .setPositiveButton("ابدأ", (d, w) -> {
+                    prefs.edit().putInt("days", n).putInt("start", today()).putInt("done", 0).remove("last_done").apply();
+                    s.d.dismiss();
+                    plan();
+                }).setNegativeButton("إلغاء", null).show());
+        s.show();
+    }
+
+    void share() {
+        web.evaluateJavascript("(function(){return String(getSelection()).trim()})()", value -> {
+            try {
+                String text = new JSONArray("[" + value + "]").getString(0);
+                if (text.isEmpty()) { toast("ظلّل النص أولاً بالضغط المطوّل"); return; }
+                startActivity(Intent.createChooser(new Intent(Intent.ACTION_SEND).setType("text/plain")
+                    .putExtra(Intent.EXTRA_TEXT, text + "\n\n" + web.getTitle() + "\n" + web.getUrl()), "مشاركة"));
+            } catch (JSONException e) { toast("تعذرت المشاركة"); }
+        });
     }
 
     void toast(String t) { Toast.makeText(this, t, Toast.LENGTH_SHORT).show(); }

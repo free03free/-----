@@ -31,9 +31,9 @@ public class OfflineActivity extends Activity {
         try {
             File dir = new File(Offline.root(this), getIntent().getStringExtra("dir"));
             JSONObject o = Offline.read(dir);
-            boolean night = p.getBoolean("night", false);
+            int th = Theme.get(p);
             StringBuilder h = new StringBuilder("<!doctype html><html dir=rtl><meta charset=utf-8><meta name=viewport content='width=device-width,initial-scale=1'><style>body{margin:0;padding:64px ")
-                .append(Math.max(12, p.getInt("mg", 14))).append("px 130px;line-height:1.9;background:").append(night ? "#121514;color:#e8ecea" : "#fffdf8;color:#1b1f1d")
+                .append(Math.max(12, p.getInt("mg", 14))).append("px 130px;line-height:1.9;background:").append(Theme.BG[th]).append(";color:").append(Theme.FG[th])
                 .append("}.v{font-size:").append(p.getInt("vsz", 100) * 22 / 100).append("px;text-align:center}.t{font-size:")
                 .append(p.getInt("tsz", 100) * 18 / 100).append("px}audio{width:100%}.bar{position:fixed;left:0;right:0;display:flex;gap:6px;padding:8px;background:#255b49}")
                 .append("#top{top:0}#bot{bottom:0;flex-wrap:wrap;justify-content:center}input{min-width:0;flex:1;font-size:16px;padding:6px}")

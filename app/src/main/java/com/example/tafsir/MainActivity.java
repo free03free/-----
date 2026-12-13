@@ -280,7 +280,8 @@ public class MainActivity extends Activity {
         web.getSettings().setTextZoom(prefs.getInt("zoom", 100));
         bar.setVisibility(on("bar") ? View.VISIBLE : View.GONE);
         fab.setVisibility(on("bar") ? View.GONE : View.VISIBLE);
-        bar.setBackgroundColor(Sheet.surface(on("night")));
+        int th = Theme.get(prefs);
+        bar.setBackgroundColor(th == 0 ? Sheet.surface(false) : android.graphics.Color.parseColor(Theme.BG[th]));
         for (int i = 0; i < bar.getChildCount(); i++)
             ((android.widget.TextView) bar.getChildAt(i)).setTextSize(barText());
         js("if(location.protocol==='https:'){window._o={vsz:" + prefs.getInt("vsz", 100) + ",zoom:" + prefs.getInt("zoom", 100) + ",mg:" + prefs.getInt("mg", 14) + ",scroll:" + on("scroll") + ",audio:" + on("audio") + ",noplayer:" + on("noplayer") + ",digits:" + on("digits") + ",ayah:" + on("ayah") + ",under:" + on("under") + ",asz:" + prefs.getInt("asz2", 100) + ",ash:" + prefs.getInt("ash", 0) + ",rsz:" + prefs.getInt("rsz", 100) + ",r3:" + prefs.getInt("r3", 120) + ",tsz:" + prefs.getInt("tsz", 100) + ",tlh:" + prefs.getInt("tlh", 100) + ",tj:" + on("tjust") + ",tfont:'" + prefs.getString("tfont", "") + "'" + ",tcv:" + prefs.getLong("tcv", 0) + ",fit:" + on("fit") + ",vmode:" + vmode() + ",pinh:" + prefs.getInt("pinh", 30) + ",rate:" + prefs.getInt("rate", 100) / 100.0 + "};"
@@ -390,11 +391,23 @@ public class MainActivity extends Activity {
         });
         choice(s, "تكبير الصفحة كلها", "zoom", new int[]{80, 100, 120, 140, 170});
         s.section("المظهر");
-        s.toggle("الوضع الليلي", on("night"), c -> {
-            prefs.edit().putBoolean("night", c).apply();
-            apply();
-            s.d.dismiss();
-            settings();
+        s.row("لون الخلفية", Theme.NAMES[Theme.get(prefs)], () -> {
+            Sheet m = new Sheet(this, "لون الخلفية", on("night"));
+            m.section("اختر ما يريح عينيك");
+            for (int i = 0; i < Theme.NAMES.length; i++) {
+                final int k = i;
+                android.widget.TextView v = m.row(Theme.NAMES[i], k == Theme.get(prefs) ? "✓ أبجد" : "أبجد", () -> {
+                    prefs.edit().putInt("theme", k).putBoolean("night", k >= Theme.FIRST_DARK).apply();
+                    apply();
+                    m.d.dismiss();
+                    s.d.dismiss();
+                    settings();
+                });
+                v.setBackgroundColor(android.graphics.Color.parseColor(Theme.BG[i]));
+                v.setTextColor(android.graphics.Color.parseColor(Theme.FG[i]));
+                v.setPadding(24, 12, 24, 12);
+            }
+            m.show();
         });
         sw(s, "إبقاء الشاشة مضاءة", "keepOn");
         sw(s, "عرض الشرح تحت كل آية", "under");
@@ -610,10 +623,7 @@ public class MainActivity extends Activity {
         else getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
     }
 
-    void night() {
-        String f = prefs.getBoolean("night", false) ? "invert(0.92) hue-rotate(180deg)" : "";
-        web.evaluateJavascript("document.documentElement.style.filter='" + f + "'", null);
-    }
+    void night() { web.evaluateJavascript(Theme.script(Theme.get(prefs)), null); }
 
     JSONArray marks() {
         try { return new JSONArray(prefs.getString("marks", "[]")); }

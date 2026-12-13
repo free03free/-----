@@ -13,6 +13,7 @@ public class MainActivity extends Activity {
     static final String HOME = "https://read.tafsir.one";
     static MainActivity current;
     WebView web;
+    final StringBuilder log = new StringBuilder();
     android.widget.LinearLayout bar;
     final android.os.Handler timer = new android.os.Handler();
     final Runnable sleep = () -> js("if(window._m)window._m.pause()");
@@ -42,6 +43,15 @@ public class MainActivity extends Activity {
         s.setJavaScriptEnabled(true);
         s.setDomStorageEnabled(true);
         s.setDatabaseEnabled(true);
+        s.setUserAgentString(s.getUserAgentString().replace("; wv", "").replace("Version/4.0 ", ""));
+        CookieManager.getInstance().setAcceptCookie(true);
+        web.setWebChromeClient(new WebChromeClient() {
+            @Override
+            public boolean onConsoleMessage(ConsoleMessage m) {
+                if (log.length() < 3000) log.append(m.message()).append('\n');
+                return true;
+            }
+        });
         s.setTextZoom(prefs.getInt("zoom", 100));
         ConnectivityManager cm = (ConnectivityManager) getSystemService(CONNECTIVITY_SERVICE);
         if (cm.getActiveNetworkInfo() == null) s.setCacheMode(WebSettings.LOAD_CACHE_ELSE_NETWORK);
@@ -154,6 +164,20 @@ public class MainActivity extends Activity {
                 if (i > 0) timer.postDelayed(sleep, mins[i] * 60000L);
             }).show();
         });
+        item(box, "فحص المتصفح", () -> web.evaluateJavascript(
+            "(function(){var r=[navigator.userAgent];"
+            + "try{localStorage.setItem('_x','1');r.push('localStorage: ok')}catch(e){r.push('localStorage: '+e)}"
+            + "['indexedDB','caches','BroadcastChannel','ResizeObserver','structuredClone'].forEach(function(k){r.push(k+': '+(k in window))});"
+            + "r.push('serviceWorker: '+('serviceWorker' in navigator));r.push('storage: '+!!navigator.storage);"
+            + "return r.join(' | ')})()", value -> {
+                android.widget.TextView t = new android.widget.TextView(this);
+                t.setText(value + "\n\n" + log);
+                t.setTextIsSelectable(true);
+                t.setPadding(30, 20, 30, 20);
+                android.widget.ScrollView sv = new android.widget.ScrollView(this);
+                sv.addView(t);
+                new AlertDialog.Builder(this).setTitle("فحص المتصفح").setView(sv).setPositiveButton("تم", null).show();
+            }));
         item(box, "تصدير نسخة احتياطية", () -> pick(Intent.ACTION_CREATE_DOCUMENT, 10));
         item(box, "استعادة نسخة احتياطية", () -> pick(Intent.ACTION_OPEN_DOCUMENT, 11));
         item(box, "حذف كل العلامات", () -> new AlertDialog.Builder(this).setTitle("حذف كل العلامات؟")

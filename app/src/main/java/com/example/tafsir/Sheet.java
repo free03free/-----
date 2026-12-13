@@ -13,6 +13,11 @@ class Sheet {
     final LinearLayout box;
     final boolean dark;
     LinearLayout card;
+    private ScrollView sv;
+
+    int scrollY() { return sv == null ? 0 : sv.getScrollY(); }
+
+    void scrollTo(int y) { if (sv != null && y > 0) sv.post(() -> sv.scrollTo(0, y)); }
 
     static int bg(boolean dark) { return dark ? 0xFF121514 : 0xFFF4F6F5; }
     static int surface(boolean dark) { return dark ? 0xFF1E2321 : 0xFFFFFFFF; }
@@ -96,7 +101,7 @@ class Sheet {
     }
 
     void show() {
-        ScrollView sv = new ScrollView(a);
+        sv = new ScrollView(a);
         sv.addView(box);
         float r = dp(24);
         GradientDrawable g = round(bg(dark), 0);

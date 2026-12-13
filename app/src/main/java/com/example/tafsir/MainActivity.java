@@ -335,41 +335,36 @@ public class MainActivity extends Activity {
             + "best.scrollTop=y},1500)}}");
     }
 
+    Sheet mainSheet;
+    Runnable reopen;
+
     void settings() {
-        Sheet s = new Sheet(this, "الإعدادات", on("night"));
+        final Sheet s = new Sheet(this, "الإعدادات", on("night"));
+        mainSheet = s;
         s.box.addView(s.label("أيام متتالية: " + prefs.getInt("streak", 1), 13, 0xFF8A948F));
-        s.section("القراءة");
         s.row("أكمل من حيث توقفت", "‹", () -> { s.d.dismiss(); books(); });
         s.row("خطة الختم", "‹", () -> { s.d.dismiss(); plan(); });
-        sw(s, "إخفاء الشريط أثناء التمرير", "hide");
-        sw(s, "منع شريط الصوت من تغطية النص", "fit");
-        android.widget.TextView[] vm = new android.widget.TextView[1];
-        vm[0] = s.row("عرض الآية مع الشرح", VMODES[vmode()], () -> {
-            Sheet m = new Sheet(this, "عرض الآية مع الشرح", on("night"));
-            m.section("اختر الوضع المناسب");
-            for (int i = 0; i < VMODES.length; i++) {
-                final int k = i;
-                m.row(VMODES[i], k == vmode() ? "✓" : "", () -> {
-                    prefs.edit().putInt("vmode", k).apply();
-                    apply();
-                    vm[0].setText(VMODES[k]);
-                    m.d.dismiss();
-                });
-            }
-            m.show();
-        });
-        choice(s, "ارتفاع الآية (مثبتة أو منبثقة)", "pinh", new int[]{20, 30, 40, 50}, 30);
-        s.section("التنزيل (دون إنترنت)");
-        s.row("تنزيل هذه السورة", "‹", () -> { s.d.dismiss(); Offline.save(this, web); });
-        s.row("تقرير التشخيص (نسخ)", "‹", () -> { s.d.dismiss(); report(); });
-        java.io.File[] saved = Offline.root(this).listFiles();
-        s.row("إدارة التنزيلات", (saved == null ? 0 : saved.length) + " • " + Offline.mb(Offline.size(Offline.root(this))),
-            () -> { s.d.dismiss(); Offline.list(this, on("night")); });
-        sw(s, "تشغيل الصوت في الخلفية", "background");
-        s.section("التحكم");
-        sw(s, "قفل التمرير والتنقل", "lock");
-        sw(s, "زر موضع الشرح", "follow");
-        s.section("حفظ العلامة");
+        s.section("الأقسام");
+        String[] names = {"المتابعة والعلامات", "الخط والتنسيق", "عرض الآيات وأرقامها", "المظهر والتحكم", "الصوت", "التنزيل والورد اليومي", "البيانات والصيانة"};
+        for (int i = 0; i < names.length; i++) {
+            final int k = i;
+            s.row(names[i], "‹", () -> category(k, 0));
+        }
+        s.show();
+    }
+
+    void category(int cat, int y) {
+        String[] names = {"المتابعة والعلامات", "الخط والتنسيق", "عرض الآيات وأرقامها", "المظهر والتحكم", "الصوت", "التنزيل والورد اليومي", "البيانات والصيانة"};
+        final Sheet s = new Sheet(this, names[cat], on("night"));
+        reopen = () -> {
+            int at = s.scrollY();
+            s.d.dismiss();
+            mainSheet.d.dismiss();
+            settings();
+            category(cat, at);
+        };
+        if (cat == 0) {
+        s.section("العلامات");
         mode(s, "حفظ عادي", false);
         mode(s, "حفظ متقدم (الصفحة وموضع الشرح)", true);
         s.section("المتابعة");
@@ -379,88 +374,13 @@ public class MainActivity extends Activity {
         sw(s, "فتح آخر صفحة", "resume");
         sw(s, "حفظ موضع التمرير", "scroll");
         sw(s, "حفظ دقيقة الصوت", "audio");
-        s.section("الصوت");
-        choice(s, "سرعة الصوت", "rate", new int[]{75, 100, 125, 150, 200});
-        s.row("مؤقت الإيقاف", "‹", () -> {
-            Sheet m = new Sheet(this, "مؤقت الإيقاف", on("night"));
-            m.section("إيقاف الصوت بعد");
-            for (int min : new int[]{0, 10, 20, 30, 60})
-                m.row(min == 0 ? "بدون مؤقت" : min + " دقيقة", "", () -> {
-                    timer.removeCallbacks(sleep);
-                    if (min > 0) timer.postDelayed(sleep, min * 60000L);
-                    m.d.dismiss();
-                    toast("تم");
-                });
-            m.show();
-        });
-        s.section("أحجام الخط");
+        } else if (cat == 1) {
+        s.section("الآيات");
         choice(s, "حجم خط الآيات", "vsz", new int[]{80, 90, 100, 110, 125, 140, 160, 180}, 100);
         choice(s, "تغليظ خط الآيات (0% = بدون)", "vbw", new int[]{0, 25, 50, 75, 100, 125, 150}, 0);
+        s.section("الشرح");
         choice(s, "حجم خط الشرح", "tsz", new int[]{80, 90, 100, 110, 125, 140, 160, 180}, 100);
         choice(s, "تغليظ خط الشرح (0% = بدون)", "tbw", new int[]{0, 25, 50, 75, 100, 125, 150}, 0);
-        android.widget.TextView[] ui = new android.widget.TextView[1];
-        ui[0] = s.row("حجم خط الإعدادات والقوائم", prefs.getInt("usz", 100) + "%", () -> {
-            Sheet m = new Sheet(this, "حجم خط الإعدادات والقوائم", on("night"));
-            m.section("اختر");
-            for (int n : new int[]{85, 100, 115, 130, 150})
-                m.row(n + "%", n == prefs.getInt("usz", 100) ? "✓" : "", () -> {
-                    prefs.edit().putInt("usz", n).apply();
-                    apply();
-                    m.d.dismiss();
-                    s.d.dismiss();
-                    settings();
-                });
-            m.show();
-        });
-        choice(s, "تكبير الصفحة كلها", "zoom", new int[]{80, 100, 120, 140, 170});
-        s.section("المظهر");
-        s.row("لون الخلفية", Theme.NAMES[Theme.get(prefs)], () -> {
-            Sheet m = new Sheet(this, "لون الخلفية", on("night"));
-            m.section("اختر ما يريح عينيك");
-            for (int i = 0; i < Theme.NAMES.length; i++) {
-                final int k = i;
-                android.widget.TextView v = m.row(Theme.NAMES[i], k == Theme.get(prefs) ? "✓ أبجد" : "أبجد", () -> {
-                    prefs.edit().putInt("theme", k).putBoolean("night", k >= Theme.FIRST_DARK).apply();
-                    apply();
-                    m.d.dismiss();
-                    s.d.dismiss();
-                    settings();
-                });
-                v.setBackgroundColor(android.graphics.Color.parseColor(Theme.BG[i]));
-                v.setTextColor(android.graphics.Color.parseColor(Theme.FG[i]));
-                v.setPadding(24, 12, 24, 12);
-            }
-            m.show();
-        });
-        sw(s, "إبقاء الشاشة مضاءة", "keepOn");
-        sw(s, "عرض الشرح تحت كل آية", "under");
-        sw(s, "الأرقام العادية (1 2 3) بدل (١ ٢ ٣)", "digits");
-        sw(s, "أرقام الآيات داخل نص القرآن عادية (۝24)", "ayah");
-        choice(s, "حجم الدائرة", "rsz", new int[]{60, 70, 80, 90, 100, 115, 130, 150, 175}, 100);
-        choice(s, "تكبير دائرة الأرقام من 100 فأكثر (3 خانات)", "r3", new int[]{100, 110, 120, 130, 145, 160, 180}, 120);
-        choice(s, "حجم الرقم داخل الدائرة (100% = تلقائي)", "asz2", new int[]{70, 80, 90, 100, 110, 125, 140}, 100);
-        choice(s, "ارتفاع الرقم داخل الدائرة", "ash", new int[]{-30, -20, -10, 0, 10, 20, 30}, 0);
-        sw(s, "الشريط السفلي", "bar");
-        sw(s, "إخفاء شريط الصوت في الموقع", "noplayer");
-        s.section("الشرح");
-        int[] mgs = {0, 8, 14, 20, 28};
-        String[] mgn = {"الأصلية", "صغيرة", "متوسطة", "كبيرة", "كبيرة جداً"};
-        int cur = java.util.Arrays.binarySearch(mgs, prefs.getInt("mg", 14));
-        android.widget.TextView[] mgv = new android.widget.TextView[1];
-        mgv[0] = s.row("الهوامش الجانبية", mgn[cur < 0 ? 2 : cur], () -> {
-            Sheet m = new Sheet(this, "الهوامش الجانبية", on("night"));
-            m.section("المسافة بين النص وحافة الشاشة");
-            for (int i = 0; i < mgs.length; i++) {
-                final int k = i;
-                m.row(mgn[i], mgs[i] == prefs.getInt("mg", 14) ? "✓" : "", () -> {
-                    prefs.edit().putInt("mg", mgs[k]).apply();
-                    apply();
-                    mgv[0].setText(mgn[k]);
-                    m.d.dismiss();
-                });
-            }
-            m.show();
-        });
         choice(s, "تباعد أسطر الشرح", "tlh", new int[]{90, 100, 115, 130, 150, 175}, 100);
         android.widget.TextView[] tfv = new android.widget.TextView[1];
         tfv[0] = s.row("نوع خط الشرح", tfName(), () -> {
@@ -481,7 +401,117 @@ public class MainActivity extends Activity {
             m.show();
         });
         sw(s, "ضبط الشرح على عرض الشاشة (محاذاة الطرفين)", "tjust");
-        s.section("الورد اليومي");
+        int[] mgs = {0, 8, 14, 20, 28};
+        String[] mgn = {"الأصلية", "صغيرة", "متوسطة", "كبيرة", "كبيرة جداً"};
+        int cur = java.util.Arrays.binarySearch(mgs, prefs.getInt("mg", 14));
+        android.widget.TextView[] mgv = new android.widget.TextView[1];
+        mgv[0] = s.row("الهوامش الجانبية", mgn[cur < 0 ? 2 : cur], () -> {
+            Sheet m = new Sheet(this, "الهوامش الجانبية", on("night"));
+            m.section("المسافة بين النص وحافة الشاشة");
+            for (int i = 0; i < mgs.length; i++) {
+                final int k = i;
+                m.row(mgn[i], mgs[i] == prefs.getInt("mg", 14) ? "✓" : "", () -> {
+                    prefs.edit().putInt("mg", mgs[k]).apply();
+                    apply();
+                    mgv[0].setText(mgn[k]);
+                    m.d.dismiss();
+                });
+            }
+            m.show();
+        });
+        s.section("عام");
+        choice(s, "تكبير الصفحة كلها", "zoom", new int[]{80, 100, 120, 140, 170});
+        android.widget.TextView[] ui = new android.widget.TextView[1];
+        ui[0] = s.row("حجم خط الإعدادات والقوائم", prefs.getInt("usz", 100) + "%", () -> {
+            Sheet m = new Sheet(this, "حجم خط الإعدادات والقوائم", on("night"));
+            m.section("اختر");
+            for (int n : new int[]{85, 100, 115, 130, 150})
+                m.row(n + "%", n == prefs.getInt("usz", 100) ? "✓" : "", () -> {
+                    prefs.edit().putInt("usz", n).apply();
+                    apply();
+                    m.d.dismiss();
+                    reopen.run();
+                });
+            m.show();
+        });
+        } else if (cat == 2) {
+        s.section("العرض");
+        sw(s, "عرض الشرح تحت كل آية", "under");
+        android.widget.TextView[] vm = new android.widget.TextView[1];
+        vm[0] = s.row("عرض الآية مع الشرح", VMODES[vmode()], () -> {
+            Sheet m = new Sheet(this, "عرض الآية مع الشرح", on("night"));
+            m.section("اختر الوضع المناسب");
+            for (int i = 0; i < VMODES.length; i++) {
+                final int k = i;
+                m.row(VMODES[i], k == vmode() ? "✓" : "", () -> {
+                    prefs.edit().putInt("vmode", k).apply();
+                    apply();
+                    vm[0].setText(VMODES[k]);
+                    m.d.dismiss();
+                });
+            }
+            m.show();
+        });
+        choice(s, "ارتفاع الآية (مثبتة أو منبثقة)", "pinh", new int[]{20, 30, 40, 50}, 30);
+        s.section("الأرقام");
+        sw(s, "الأرقام العادية (1 2 3) بدل (١ ٢ ٣)", "digits");
+        sw(s, "أرقام الآيات داخل نص القرآن عادية (۝24)", "ayah");
+        choice(s, "حجم الدائرة", "rsz", new int[]{60, 70, 80, 90, 100, 115, 130, 150, 175}, 100);
+        choice(s, "تكبير دائرة الأرقام من 100 فأكثر (3 خانات)", "r3", new int[]{100, 110, 120, 130, 145, 160, 180}, 120);
+        choice(s, "حجم الرقم داخل الدائرة (100% = تلقائي)", "asz2", new int[]{70, 80, 90, 100, 110, 125, 140}, 100);
+        choice(s, "ارتفاع الرقم داخل الدائرة", "ash", new int[]{-30, -20, -10, 0, 10, 20, 30}, 0);
+        } else if (cat == 3) {
+        s.section("المظهر");
+        s.row("لون الخلفية", Theme.NAMES[Theme.get(prefs)], () -> {
+            Sheet m = new Sheet(this, "لون الخلفية", on("night"));
+            m.section("اختر ما يريح عينيك");
+            for (int i = 0; i < Theme.NAMES.length; i++) {
+                final int k = i;
+                android.widget.TextView v = m.row(Theme.NAMES[i], k == Theme.get(prefs) ? "✓ أبجد" : "أبجد", () -> {
+                    prefs.edit().putInt("theme", k).putBoolean("night", k >= Theme.FIRST_DARK).apply();
+                    apply();
+                    m.d.dismiss();
+                    reopen.run();
+                });
+                v.setBackgroundColor(android.graphics.Color.parseColor(Theme.BG[i]));
+                v.setTextColor(android.graphics.Color.parseColor(Theme.FG[i]));
+                v.setPadding(24, 12, 24, 12);
+            }
+            m.show();
+        });
+        sw(s, "إبقاء الشاشة مضاءة", "keepOn");
+        s.section("الأشرطة والأزرار");
+        sw(s, "الشريط السفلي", "bar");
+        sw(s, "إخفاء الشريط أثناء التمرير", "hide");
+        sw(s, "زر موضع الشرح", "follow");
+        s.section("التحكم");
+        sw(s, "قفل التمرير والتنقل", "lock");
+        } else if (cat == 4) {
+        s.section("التشغيل");
+        choice(s, "سرعة الصوت", "rate", new int[]{75, 100, 125, 150, 200});
+        s.row("مؤقت الإيقاف", "‹", () -> {
+            Sheet m = new Sheet(this, "مؤقت الإيقاف", on("night"));
+            m.section("إيقاف الصوت بعد");
+            for (int min : new int[]{0, 10, 20, 30, 60})
+                m.row(min == 0 ? "بدون مؤقت" : min + " دقيقة", "", () -> {
+                    timer.removeCallbacks(sleep);
+                    if (min > 0) timer.postDelayed(sleep, min * 60000L);
+                    m.d.dismiss();
+                    toast("تم");
+                });
+            m.show();
+        });
+        sw(s, "تشغيل الصوت في الخلفية", "background");
+        s.section("شريط الصوت");
+        sw(s, "إخفاء شريط الصوت في الموقع", "noplayer");
+        sw(s, "منع شريط الصوت من تغطية النص", "fit");
+        } else if (cat == 5) {
+        s.section("دون إنترنت");
+        s.row("تنزيل هذه السورة", "‹", () -> { s.d.dismiss(); Offline.save(this, web); });
+        java.io.File[] saved = Offline.root(this).listFiles();
+        s.row("إدارة التنزيلات", (saved == null ? 0 : saved.length) + " • " + Offline.mb(Offline.size(Offline.root(this))),
+            () -> { s.d.dismiss(); Offline.list(this, on("night")); });
+        s.section("التذكير");
         sw(s, "التذكير", "remind");
         android.widget.TextView[] time = new android.widget.TextView[1];
         time[0] = s.row("وقت التذكير", clock(), () -> new TimePickerDialog(this, (v, h, m) -> {
@@ -489,13 +519,15 @@ public class MainActivity extends Activity {
             Reminder.schedule(this);
             time[0].setText(clock());
         }, prefs.getInt("hour", 20), prefs.getInt("minute", 0), true).show());
-        s.section("البيانات");
+        } else if (cat == 6) {
+        s.section("النسخ الاحتياطي");
         s.row("النسخ التلقائي", prefs.contains("autouri") ? "مفعّل" : "اختر ملفاً", () -> {
-            if (prefs.contains("autouri")) { prefs.edit().remove("autouri").apply(); toast("تم الإيقاف"); s.d.dismiss(); }
+            if (prefs.contains("autouri")) { prefs.edit().remove("autouri").apply(); toast("تم الإيقاف"); reopen.run(); }
             else { s.d.dismiss(); pick(Intent.ACTION_CREATE_DOCUMENT, 12); }
         });
         s.row("تصدير نسخة احتياطية", "‹", () -> pick(Intent.ACTION_CREATE_DOCUMENT, 10));
         s.row("استعادة نسخة احتياطية", "‹", () -> pick(Intent.ACTION_OPEN_DOCUMENT, 11));
+        s.section("الصيانة");
         s.row("حذف كل العلامات", "‹", () -> new AlertDialog.Builder(this).setTitle("حذف كل العلامات؟")
             .setPositiveButton("حذف", (d, w) -> store(new JSONArray())).setNegativeButton("إلغاء", null).show());
         s.row("مسح ذاكرة الموقع", "‹", () -> {
@@ -506,7 +538,10 @@ public class MainActivity extends Activity {
             s.d.dismiss();
         });
         s.row("تحديث الصفحة", "‹", () -> { web.reload(); s.d.dismiss(); });
+        s.row("تقرير التشخيص (نسخ)", "‹", () -> { s.d.dismiss(); report(); });
+        }
         s.show();
+        s.scrollTo(y);
     }
 
     String tfName() {
@@ -658,8 +693,7 @@ public class MainActivity extends Activity {
     void mode(Sheet s, String title, boolean advanced) {
         s.row(title, on("advanced") == advanced ? "✓" : "", () -> {
             prefs.edit().putBoolean("advanced", advanced).apply();
-            s.d.dismiss();
-            settings();
+            reopen.run();
         });
     }
 

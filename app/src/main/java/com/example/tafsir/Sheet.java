@@ -170,9 +170,34 @@ class Sheet {
         return v;
     }
 
+    private GradientDrawable pill(int color) {
+        GradientDrawable g = round(color, dp(15));
+        g.setSize(dp(56), dp(28));
+        return g;
+    }
+
+    private GradientDrawable knob(int ring) {
+        GradientDrawable g = new GradientDrawable();
+        g.setShape(GradientDrawable.OVAL);
+        g.setColor(0xFFFFFFFF);
+        g.setStroke(dp(3), ring);
+        g.setSize(dp(28), dp(28));
+        return g;
+    }
+
     void toggle(String title, boolean checked, Consumer<Boolean> action) {
         LinearLayout r = line(title);
         Switch s = new Switch(a);
+        int on = 0xFF2E7D32, off = 0xFFD32F2F;
+        StateListDrawable track = new StateListDrawable(), thumb = new StateListDrawable();
+        track.addState(new int[]{android.R.attr.state_checked}, pill(on));
+        track.addState(new int[]{}, pill(off));
+        thumb.addState(new int[]{android.R.attr.state_checked}, knob(on));
+        thumb.addState(new int[]{}, knob(off));
+        s.setTrackDrawable(track);
+        s.setThumbDrawable(thumb);
+        s.setShowText(false);
+        s.setSwitchMinWidth(dp(56));
         s.setChecked(checked);
         s.setOnCheckedChangeListener((x, c) -> action.accept(c));
         r.addView(s);

@@ -6,6 +6,7 @@
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>
     <uses-permission android:name="android.permission.WAKE_LOCK"/>
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC"/>
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES"/>
     <application android:label="تفسير القرآن الكريم" android:icon="@drawable/icon" android:supportsRtl="true"
         android:theme="@style/App">
         <activity android:name=".MainActivity" android:exported="true" android:launchMode="singleTask"
@@ -18,6 +19,9 @@
         <activity android:name=".OfflineActivity" android:launchMode="singleTop" android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden"/>
         <service android:name=".PlayService" android:foregroundServiceType="mediaPlayback"/>
         <service android:name=".DownService" android:foregroundServiceType="dataSync"/>
+        <service android:name=".UpdateService" android:exported="false" android:foregroundServiceType="dataSync"/>
+        <provider android:name=".UpdateProvider" android:authorities="${applicationId}.updates"
+            android:exported="false" android:grantUriPermissions="true"/>
         <receiver android:name=".Reminder"/>
     </application>
 </manifest>

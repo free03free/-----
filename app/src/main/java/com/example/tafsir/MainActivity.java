@@ -527,6 +527,8 @@ public class MainActivity extends Activity {
         });
         s.row("تصدير نسخة احتياطية", "‹", () -> pick(Intent.ACTION_CREATE_DOCUMENT, 10));
         s.row("استعادة نسخة احتياطية", "‹", () -> pick(Intent.ACTION_OPEN_DOCUMENT, 11));
+        s.section("التحديث");
+        s.row("تحديث التطبيق", AppUpdater.installedName(this), () -> updateSheet());
         s.section("الصيانة");
         s.row("حذف كل العلامات", "‹", () -> new AlertDialog.Builder(this).setTitle("حذف كل العلامات؟")
             .setPositiveButton("حذف", (d, w) -> store(new JSONArray())).setNegativeButton("إلغاء", null).show());
@@ -542,6 +544,75 @@ public class MainActivity extends Activity {
         }
         s.show();
         s.scrollTo(y);
+    }
+
+    String updateUrl() { return prefs.getString("updurl", AppUpdater.defaultUrl(this)); }
+
+    void updateSheet() {
+        Sheet s = new Sheet(this, "تحديث التطبيق", on("night"));
+        s.section("الإصدار المثبَّت " + AppUpdater.installedName(this));
+        s.row("التحقق من تحديث", "‹", () -> { s.d.dismiss(); checkUpdate(); });
+        s.row("تثبيت آخر ملف منزَّل", "‹", () -> AppUpdater.install(this));
+        s.row("رابط التحديث (مستودع GitHub)", "‹", () -> {
+            android.widget.EditText in = new android.widget.EditText(this);
+            in.setText(updateUrl());
+            in.setHint("https://github.com/user/repo");
+            new AlertDialog.Builder(this).setTitle("رابط التحديث").setView(in)
+                .setPositiveButton("حفظ", (d, w) -> prefs.edit().putString("updurl", in.getText().toString().trim()).apply())
+                .setNeutralButton("الافتراضي", (d, w) -> prefs.edit().remove("updurl").apply())
+                .setNegativeButton("إلغاء", null).show();
+        });
+        s.row("حذف ملفات التحديث", "‹", () -> toast(AppUpdater.deleteDownloaded(this) ? "تم الحذف" : "تعذر الحذف"));
+        s.show();
+    }
+
+    void checkUpdate() {
+        if (UpdateService.active) { updateProgress(); return; }
+        toast("جارٍ التحقق…");
+        AppUpdater.check(this, updateUrl(), (r, error) -> {
+            if (isFinishing()) return;
+            if (error != null) {
+                new AlertDialog.Builder(this).setTitle("تعذر التحقق").setMessage(error).setPositiveButton("حسناً", null).show();
+            } else if (!r.newer) {
+                toast("لديك أحدث إصدار");
+            } else {
+                new AlertDialog.Builder(this).setTitle("يتوفر تحديث " + r.name).setMessage(r.changes)
+                    .setPositiveButton("تنزيل وتثبيت", (d, w) -> {
+                        UpdateService.start(this, r);
+                        updateProgress();
+                    })
+                    .setNegativeButton("لاحقاً", null).show();
+            }
+        });
+    }
+
+    void updateProgress() {
+        android.widget.ProgressBar p = new android.widget.ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
+        p.setPadding(48, 24, 48, 0);
+        AlertDialog dlg = new AlertDialog.Builder(this).setTitle("تنزيل التحديث").setView(p)
+            .setPositiveButton("إخفاء", null)
+            .setNegativeButton("إلغاء التنزيل", (d, w) -> UpdateService.cancel(this))
+            .create();
+        UpdateService.Listener l = new UpdateService.Listener() {
+            public void onProgress(long done, long total) {
+                if (total > 0) p.setProgress((int) (done * 100 / total));
+            }
+            public void onDone(String error) {
+                if (isFinishing()) return;
+                dlg.dismiss();
+                if (error == null) AppUpdater.install(MainActivity.this);
+                else if (!AppUpdater.CANCELLED.equals(error)) toast(error);
+            }
+        };
+        UpdateService.setListener(l);
+        dlg.setOnDismissListener(d -> UpdateService.clearListener(l));
+        dlg.show();
+    }
+
+    @Override
+    protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        if (UpdateService.A_INSTALL.equals(intent.getAction())) AppUpdater.install(this);
     }
 
     String tfName() {

@@ -14,7 +14,23 @@ jobs:
       - run: gradle assembleDebug
       - uses: actions/upload-artifact@v4
         with: { name: tafsir-apk, path: app/build/outputs/apk/debug/*.apk }
+      - name: Write update.json
+        run: |
+          set -e
+          APK=$(ls app/build/outputs/apk/debug/*.apk | head -n 1)
+          BT=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)
+          INFO=$("$BT/aapt2" dump badging "$APK" | head -1)
+          CODE=$(echo "$INFO" | sed -n "s/.*versionCode='\([^']*\)'.*/\1/p")
+          NAME=$(echo "$INFO" | sed -n "s/.*versionName='\([^']*\)'.*/\1/p")
+          jq -n --arg version "$NAME" --argjson code "$CODE" \
+            --arg apk "https://github.com/${{ github.repository }}/releases/download/v${{ github.run_number }}/$(basename "$APK")" \
+            --arg sha "$(sha256sum "$APK" | cut -d' ' -f1)" --arg change "$(git log -1 --pretty=%s)" \
+            '{version: $version, versionCode: $code, changes: [$change], apk: $apk, sha256: $sha}' > update.json
+          cat update.json
       - uses: softprops/action-gh-release@v2
         with:
           tag_name: v${{ github.run_number }}
-          files: app/build/outputs/apk/debug/*.apk
+          make_latest: true
+          files: |
+            app/build/outputs/apk/debug/*.apk
+            update.json

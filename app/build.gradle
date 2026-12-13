@@ -6,8 +6,10 @@ android {
         applicationId 'com.example.tafsir'
         minSdk 24
         targetSdk 34
-        versionCode 28
-        versionName '6.1'
+        def run = System.getenv('GITHUB_RUN_NUMBER')
+        versionCode run ? 100 + run.toInteger() : 29
+        versionName run ? "6.2.$run" : '6.2'
+        resValue 'string', 'upd_repo', System.getenv('GITHUB_REPOSITORY') ?: ''
     }
     signingConfigs {
         debug {

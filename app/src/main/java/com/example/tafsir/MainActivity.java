@@ -342,8 +342,8 @@ public class MainActivity extends Activity {
         s.section("التنزيل (دون إنترنت)");
         s.row("تنزيل هذه السورة", "‹", () -> { s.d.dismiss(); Offline.save(this, web); });
         java.io.File[] saved = Offline.root(this).listFiles();
-        s.row("السور المحفوظة", String.valueOf(saved == null ? 0 : saved.length), () -> { s.d.dismiss(); Offline.list(this, on("night")); });
-        s.row("المساحة المستعملة", Offline.mb(Offline.size(Offline.root(this))), () -> {});
+        s.row("إدارة التنزيلات", (saved == null ? 0 : saved.length) + " • " + Offline.mb(Offline.size(Offline.root(this))),
+            () -> { s.d.dismiss(); Offline.list(this, on("night")); });
         sw(s, "تشغيل الصوت في الخلفية", "background");
         s.section("التحكم");
         sw(s, "قفل التمرير والتنقل", "lock");

@@ -40,7 +40,7 @@ public class OfflineActivity extends Activity {
                 .append("button{font-size:15px;padding:6px 12px}mark{background:#f4d35e;color:#000}</style><body>")
                 .append("<div class=bar id=top><input id=n type=number placeholder='رقم الآية'><button onclick=go()>انتقل</button>")
                 .append("<input id=q placeholder='ابحث في السورة'><button onclick=find()>بحث</button></div>");
-            if (!Offline.audioReady(this, o.getLong("dm"))) h.append("<p class=t>الصوت لم يكتمل تنزيله بعد.</p>");
+            if (!Offline.audioReady(dir)) h.append("<p class=t>الصوت لم يكتمل تنزيله بعد.</p>");
             JSONArray b = o.getJSONArray("blocks");
             for (int i = 0; i < b.length(); i++)
                 h.append("<div class=").append(b.getJSONArray(i).getInt(0) == 1 ? "v" : "t").append('>')

@@ -2,7 +2,6 @@ package com.example.tafsir;
 
 import android.app.*;
 import android.content.*;
-import android.database.Cursor;
 import android.net.Uri;
 import android.webkit.*;
 import android.widget.Toast;
@@ -51,30 +50,37 @@ class Offline {
                 String src = o.optString("audio");
                 if (!src.startsWith("https://")) { toast(a, "شغّل الصوت لحظة ثم أوقفه، وأعد المحاولة"); return; }
                 File dir = new File(root(a), String.valueOf(o.getString("url").hashCode()));
-                delete(a, dir);
-                if (!dir.mkdirs()) throw new IOException();
-                DownloadManager.Request q = new DownloadManager.Request(Uri.parse(src))
-                    .setTitle("صوت السورة " + sura)
-                    .setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
-                    .setDestinationInExternalFilesDir(a, null, "offline/" + dir.getName() + "/audio.mp3");
-                String cookie = CookieManager.getInstance().getCookie(src);
-                if (cookie != null) q.addRequestHeader("Cookie", cookie);
-                q.addRequestHeader("Referer", o.getString("url"));
-                o.put("dm", a.getSystemService(DownloadManager.class).enqueue(q));
-                write(new File(dir, "data.json"), o.toString());
-                toast(a, "حُفظ النص، وبدأ تنزيل الصوت. تابعه في الإشعارات");
+                Runnable go = () -> {
+                    try {
+                        delete(a, dir);
+                        if (!dir.mkdirs()) throw new IOException();
+                        o.put("date", System.currentTimeMillis());
+                        download(a, o, dir);
+                        toast(a, "حُفظ النص، وبدأ تنزيل الصوت. تابعه في «إدارة التنزيلات»");
+                    } catch (Exception e) { toast(a, "تعذر الحفظ"); }
+                };
+                if (new File(dir, "data.json").exists())
+                    new AlertDialog.Builder(a).setTitle("السورة محفوظة. إعادة تنزيلها؟")
+                        .setPositiveButton("إعادة", (d, w) -> go.run()).setNegativeButton("إلغاء", null).show();
+                else go.run();
             } catch (Exception e) { toast(a, "تعذر الحفظ"); }
         });
     }
 
-    static boolean audioReady(Context c, long id) {
-        try (Cursor q = c.getSystemService(DownloadManager.class).query(new DownloadManager.Query().setFilterById(id))) {
-            return q.moveToFirst() && q.getInt(q.getColumnIndexOrThrow(DownloadManager.COLUMN_STATUS)) == DownloadManager.STATUS_SUCCESSFUL;
-        }
+    static void download(Context c, JSONObject o, File dir) throws Exception {
+        DownService.reset(c, dir);
+        write(new File(dir, "data.json"), o.toString());
+        DownService.begin(c, dir);
     }
 
+    static final String[] NAMES = "الفاتحة البقرة آل_عمران النساء المائدة الأنعام الأعراف الأنفال التوبة يونس هود يوسف الرعد إبراهيم الحجر النحل الإسراء الكهف مريم طه الأنبياء الحج المؤمنون النور الفرقان الشعراء النمل القصص العنكبوت الروم لقمان السجدة الأحزاب سبأ فاطر يس الصافات ص الزمر غافر فصلت الشورى الزخرف الدخان الجاثية الأحقاف محمد الفتح الحجرات ق الذاريات الطور النجم القمر الرحمن الواقعة الحديد المجادلة الحشر الممتحنة الصف الجمعة المنافقون التغابن الطلاق التحريم الملك القلم الحاقة المعارج نوح الجن المزمل المدثر القيامة الإنسان المرسلات النبأ النازعات عبس التكوير الانفطار المطففين الانشقاق البروج الطارق الأعلى الغاشية الفجر البلد الشمس الليل الضحى الشرح التين العلق القدر البينة الزلزلة العاديات القارعة التكاثر العصر الهمزة الفيل قريش الماعون الكوثر الكافرون النصر المسد الإخلاص الفلق الناس".split(" ");
+
+    static String name(int sura) { return NAMES[sura - 1].replace('_', ' '); }
+
+    static boolean audioReady(File dir) { return new File(dir, "audio.mp3").exists(); }
+
     static void delete(Context c, File dir) {
-        try { c.getSystemService(DownloadManager.class).remove(read(dir).getLong("dm")); } catch (Exception e) { }
+        DownService.reset(c, dir);
         File[] fs = dir.listFiles();
         if (fs != null) for (File f : fs) f.delete();
         dir.delete();
@@ -89,24 +95,96 @@ class Offline {
 
     static String mb(long n) { return String.format(java.util.Locale.US, "%.1f م.ب", n / 1048576.0); }
 
+    static String duration(File f) {
+        android.media.MediaMetadataRetriever m = new android.media.MediaMetadataRetriever();
+        try {
+            m.setDataSource(f.getPath());
+            long t = Long.parseLong(m.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_DURATION)) / 1000;
+            return String.format(java.util.Locale.US, "%d:%02d:%02d", t / 3600, t / 60 % 60, t % 60);
+        } catch (Exception e) { return "—"; }
+        finally { try { m.release(); } catch (Exception e) { } }
+    }
+
+    // يحدّث النص كل ثانية ما دامت النافذة مفتوحة
+    static void live(Sheet s, android.widget.TextView v, java.util.function.Supplier<String> text) {
+        v.post(new Runnable() {
+            @Override public void run() {
+                v.setText(text.get());
+                if (s.d.isShowing()) v.postDelayed(this, 1000);
+            }
+        });
+    }
+
     static void list(Activity a, boolean dark) {
-        Sheet s = new Sheet(a, "السور المحفوظة", dark);
-        s.section("اضغط للفتح");
+        Sheet s = new Sheet(a, "إدارة التنزيلات", dark);
         File[] dirs = root(a).listFiles();
-        if (dirs != null) for (File dir : dirs) {
+        if (dirs == null) dirs = new File[0];
+        File[] all = dirs;
+        s.section("ملخص");
+        s.row("السور المحفوظة", String.valueOf(all.length), () -> {});
+        s.row("المساحة المستعملة", mb(size(root(a))), () -> {});
+        s.row("المساحة الفارغة في الهاتف", mb(a.getExternalFilesDir(null).getUsableSpace()), () -> {});
+        SharedPreferences p = a.getSharedPreferences("app", 0);
+        s.toggle("التنزيل الجديد عبر الواي فاي فقط", p.getBoolean("wifi", false), c -> p.edit().putBoolean("wifi", c).apply());
+        s.section("السور (اضغط للتفاصيل والتحكم)");
+        for (File dir : all) {
             try {
                 JSONObject o = read(dir);
-                String name = "سورة " + o.getInt("sura") + " — " + o.optString("title");
-                boolean ready = audioReady(a, o.getLong("dm"));
-                s.row(name, ready ? mb(size(dir)) : "الصوت غير مكتمل", () -> {
-                    s.d.dismiss();
-                    a.startActivity(new Intent(a, OfflineActivity.class).putExtra("dir", dir.getName()));
-                });
-                s.row("حذف: سورة " + o.getInt("sura"), "✕", () -> new AlertDialog.Builder(a).setTitle("حذف السورة المحفوظة؟")
-                    .setPositiveButton("حذف", (d, w) -> { delete(a, dir); s.d.dismiss(); })
-                    .setNegativeButton("إلغاء", null).show());
+                android.widget.TextView v = s.row("سورة " + name(o.getInt("sura")), "", () -> { s.d.dismiss(); details(a, dark, dir); });
+                v.setMaxWidth(s.dp(190));
+                live(s, v, () -> DownService.status(a, dir));
             } catch (Exception e) { }
         }
+        if (all.length > 0) {
+            s.section("عام");
+            s.row("إيقاف الكل مؤقتاً", "⏸", () -> { for (File dir : all) DownService.pause(dir); });
+            s.row("متابعة كل غير المكتمل", "▶", () -> { for (File dir : all) DownService.begin(a, dir); });
+            s.row("حذف كل التنزيلات", "✕", () -> confirm(a, "حذف كل السور المحفوظة؟", () -> {
+                for (File dir : all) delete(a, dir);
+                s.d.dismiss();
+                list(a, dark);
+            }));
+        }
         s.show();
+    }
+
+    static void confirm(Activity a, String q, Runnable yes) {
+        new AlertDialog.Builder(a).setTitle(q).setPositiveButton("نعم", (d, w) -> yes.run()).setNegativeButton("لا", null).show();
+    }
+
+    static void details(Activity a, boolean dark, File dir) {
+        try {
+            JSONObject o = read(dir);
+            int sura = o.getInt("sura");
+            long audio = new File(dir, audioReady(dir) ? "audio.mp3" : "audio.part").length(), text = new File(dir, "data.json").length();
+            Sheet s = new Sheet(a, "سورة " + name(sura), dark);
+            s.section("المعلومات");
+            s.row("الصفحة", o.optString("title"), () -> {}).setMaxWidth(s.dp(200));
+            s.row("رقم السورة / عدد الآيات", sura + " / " + COUNT[sura - 1], () -> {});
+            s.row("تاريخ الحفظ", o.has("date") ? java.text.DateFormat.getDateTimeInstance(2, 3).format(new java.util.Date(o.getLong("date"))) : "—", () -> {});
+            s.row("حجم النص", mb(text), () -> {});
+            s.row("حجم الصوت", mb(audio), () -> {});
+            s.row("مدة الصوت", audioReady(dir) ? duration(new File(dir, "audio.mp3")) : "—", () -> {});
+            android.widget.TextView v = s.row("حالة الصوت", "", () -> {});
+            v.setMaxWidth(s.dp(210));
+            live(s, v, () -> DownService.status(a, dir));
+            s.section("التحكم");
+            s.row("إيقاف مؤقت", "⏸", () -> DownService.pause(dir));
+            s.row("متابعة التنزيل", "▶", () -> DownService.begin(a, dir));
+            s.row("فتح السورة", "‹", () -> { s.d.dismiss(); a.startActivity(new Intent(a, OfflineActivity.class).putExtra("dir", dir.getName())); });
+            s.row("إعادة تنزيل الصوت من البداية", "↻", () -> confirm(a, "إعادة تنزيل الصوت من البداية؟", () -> {
+                try { download(a, o, dir); } catch (Exception e) { toast(a, "تعذر التنزيل"); }
+                s.d.dismiss();
+                details(a, dark, dir);
+            }));
+            s.row("إلغاء التنزيل / حذف الصوت فقط", "✕", () -> confirm(a, "حذف الصوت وإبقاء النص؟", () -> {
+                DownService.reset(a, dir);
+                s.d.dismiss();
+                details(a, dark, dir);
+            }));
+            s.row("حذف السورة كاملة", "✕", () -> confirm(a, "حذف السورة المحفوظة؟", () -> { delete(a, dir); s.d.dismiss(); list(a, dark); }));
+            s.row("رجوع إلى القائمة", "›", () -> { s.d.dismiss(); list(a, dark); });
+            s.show();
+        } catch (Exception e) { toast(a, "تعذر قراءة بيانات السورة"); }
     }
 }

@@ -14,7 +14,7 @@ public class MainActivity extends Activity {
     static MainActivity current;
     WebView web;
     String lockUrl;
-    android.widget.TextView follow;
+    android.widget.TextView follow, verseBtn;
     String folder = "";
     static final String[] FOLDERS = {"عام", "للمراجعة", "للتدبر", "للحفظ"};
     static final int[] COLORS = {0xFF3E8E74, 0xFFD98E04, 0xFF3B73C4, 0xFF9B59B6};
@@ -50,6 +50,9 @@ public class MainActivity extends Activity {
             + "if(c&&c.isConnected){c.scrollIntoView({block:'center'});return true}return false})()",
             r -> { if (!"true".equals(r)) toast("شغّل الصوت أولاً ليُعرف موضع الشرح"); }));
         follow = (android.widget.TextView) bar.getChildAt(bar.getChildCount() - 1);
+        button("الآية", R.drawable.ic_verse, v -> web.evaluateJavascript("(window._showCurrent&&window._showCurrent())||false",
+            r -> { if (!"true".equals(r)) toast("لم أجد الآية في هذه الصفحة"); }));
+        verseBtn = (android.widget.TextView) bar.getChildAt(bar.getChildCount() - 1);
         button("الإعدادات", R.drawable.ic_set, v -> settings());
         root.addView(bar);
         android.widget.FrameLayout frame = new android.widget.FrameLayout(this);
@@ -144,8 +147,66 @@ public class MainActivity extends Activity {
                 if (pending != null) { jump(pending); pending = null; }
             }
         });
-        web.loadUrl(on("resume") ? prefs.getString("last", HOME) : HOME);
+        String start = on("resume") ? prefs.getString("last", HOME) : HOME;
+        if (on("autosave") && prefs.contains("auto")) {
+            try {
+                JSONObject a = new JSONObject(prefs.getString("auto", ""));
+                if (a.optString("u").startsWith(HOME)) { pending = a; start = a.optString("u"); }
+            } catch (JSONException e) { }
+        }
+        web.loadUrl(start);
         apply();
+    }
+
+    static final String SNAP = "(function(){if(location.protocol!=='https:')return null;var c=window._cur,m=window._m,o={u:location.href};"
+        + "if(m&&m.currentSrc){o.a=Math.floor(m.currentTime);o.src=m.currentSrc}"
+        + "if(c&&c.isConnected){var b=c;while(b.parentElement&&b.textContent.trim().length<40)b=b.parentElement;"
+        + "o.s=b.textContent.trim().slice(0,160);o.w=c.textContent.trim();o.id=c.getAttribute('data-source-word-id')||'';o.i=Array.prototype.indexOf.call(b.querySelectorAll('*'),c)}return o})()";
+    long autoMs = 15000;
+    final Runnable autoTick = new Runnable() {
+        @Override public void run() { autoSave(); timer.postDelayed(this, autoMs); }
+    };
+
+    static final String[] VMODES = {"إيقاف", "تثبيت آيات المقطع أعلى الشاشة عند النزول", "زر «الآية» في الشريط السفلي", "الضغط على رقم الآية في الشرح", "الآية الحالية تلقائياً أعلى الشاشة"};
+
+    int vmode() {
+        return prefs.contains("vmode") ? prefs.getInt("vmode", 0) : (prefs.getBoolean("pin", false) ? 1 : 0);
+    }
+
+    int autoSec() { return Math.max(3, Math.min(3600, prefs.getInt("autosec", 15))); }
+
+    void autoSecDialog(android.widget.TextView shown) {
+        android.widget.EditText e = new android.widget.EditText(this);
+        e.setInputType(android.text.InputType.TYPE_CLASS_NUMBER);
+        e.setText(String.valueOf(autoSec()));
+        e.setSelectAllOnFocus(true);
+        e.setHint("عدد الثواني (3 - 3600)");
+        new AlertDialog.Builder(this).setTitle("الحفظ التلقائي كل كم ثانية؟").setView(e)
+            .setPositiveButton("حفظ", (d, w) -> {
+                int n;
+                try { n = Integer.parseInt(e.getText().toString().trim()); } catch (NumberFormatException x) { toast("أدخل رقماً صحيحاً"); return; }
+                n = Math.max(3, Math.min(3600, n));
+                prefs.edit().putInt("autosec", n).apply();
+                shown.setText(n + " ث");
+                autoMs = n * 1000L;
+                timer.removeCallbacks(autoTick);
+                timer.postDelayed(autoTick, autoMs);
+            }).setNegativeButton("إلغاء", null).show();
+    }
+
+    void autoSave() {
+        if (!on("autosave") || web == null) return;
+        web.evaluateJavascript(SNAP, v -> {
+            if (v == null || "null".equals(v)) return;
+            try {
+                JSONObject n = new JSONObject(v);
+                JSONObject old = new JSONObject(prefs.getString("auto", "{}"));
+                if (n.has("s") || !n.optString("u").equals(old.optString("u")))
+                    prefs.edit().putString("auto", n.toString()).apply();
+                else if (n.has("a")) // نفس الصفحة بلا موضع جديد: حدّث دقيقة الصوت فقط
+                    prefs.edit().putString("auto", old.put("a", n.optInt("a")).put("src", n.optString("src")).toString()).apply();
+            } catch (JSONException e) { }
+        });
     }
 
     void save(String url) {
@@ -155,6 +216,7 @@ public class MainActivity extends Activity {
     @Override
     protected void onPause() {
         save(web.getUrl());
+        autoSave();
         super.onPause();
     }
 
@@ -182,7 +244,7 @@ public class MainActivity extends Activity {
     }
 
     boolean on(String k) {
-        return prefs.getBoolean(k, k.equals("resume") || k.equals("scroll") || k.equals("audio") || k.equals("bar") || k.equals("follow"));
+        return prefs.getBoolean(k, k.equals("resume") || k.equals("fit") || k.equals("autosave") || k.equals("scroll") || k.equals("audio") || k.equals("bar") || k.equals("follow"));
     }
 
     void js(String code) { web.evaluateJavascript(code, null); }
@@ -196,24 +258,26 @@ public class MainActivity extends Activity {
         if (!on("lock")) lockUrl = null;
         else if (lockUrl == null) lockUrl = web.getUrl();
         follow.setVisibility(on("follow") ? View.VISIBLE : View.GONE);
+        verseBtn.setVisibility(vmode() == 2 ? View.VISIBLE : View.GONE);
         keepOn(on("keepOn"));
         night();
         web.getSettings().setTextZoom(prefs.getInt("zoom", 100));
         bar.setVisibility(on("bar") ? View.VISIBLE : View.GONE);
         fab.setVisibility(on("bar") ? View.GONE : View.VISIBLE);
         bar.setBackgroundColor(Sheet.surface(on("night")));
-        js("if(location.protocol==='https:'){window._o={scroll:" + on("scroll") + ",audio:" + on("audio") + ",noplayer:" + on("noplayer") + ",rate:" + prefs.getInt("rate", 100) / 100.0 + "};"
+        js("if(location.protocol==='https:'){window._o={scroll:" + on("scroll") + ",audio:" + on("audio") + ",noplayer:" + on("noplayer") + ",fit:" + on("fit") + ",vmode:" + vmode() + ",pinh:" + prefs.getInt("pinh", 30) + ",rate:" + prefs.getInt("rate", 100) / 100.0 + "};"
             + "if(window._m)window._m.playbackRate=window._o.rate;"
             + "if(!window._h){window._h=1;"
-            + "setInterval(function(){var p=window._p,H=innerHeight;if(!p||!p.isConnected){p=null;"
+            + "window._cw=function(){var id=null,re=/data-source-word-id=\"([^\"]+)\"\\]\\s*\\{[^}]*background/,st=document.querySelectorAll('style'),i;for(i=st.length-1;i>=0&&!id;i--){var t=st[i].textContent;if(t&&t.indexOf('data-source-word-id')>=0){var m=re.exec(t);if(m)id=m[1]}}if(!id){try{var ss=document.styleSheets;for(var a=0;a<ss.length&&!id;a++){var r;try{r=ss[a].cssRules}catch(e){continue}for(var b=0;b<r.length;b++){var sx=r[b].selectorText;if(sx&&sx.indexOf('data-source-word-id')>=0){var mm=/data-source-word-id=\"([^\"]+)\"/.exec(sx);if(mm){id=mm[1];break}}}}}catch(e){}}if(id){var el=document.querySelector('[data-source-word-id=\"'+id+'\"]');if(el)window._cur=el}};window._vb=function(){return Array.prototype.slice.call(document.querySelectorAll('.result-hding'))};window._num=function(t){return parseInt(t.replace(/[^\\d٠-٩]/g,'').replace(/[٠-٩]/g,function(d){return d.charCodeAt(0)-1632}),10)};window._mn=function(el){var a=(el.getAttribute('data-sa')||'').split(',');return a.length>1?parseInt(a[1],10):window._num(el.textContent)};window._bg=function(){var tr=/rgba\\(0, 0, 0, 0\\)|transparent/,e=document.querySelector('main')||document.body,bg=getComputedStyle(e).backgroundColor;if(tr.test(bg))bg=getComputedStyle(document.body).backgroundColor;if(tr.test(bg))bg=getComputedStyle(document.documentElement).backgroundColor;if(tr.test(bg))bg='#fff';return bg};window._blockFor=function(el){var L=window._vb(),b=null;L.forEach(function(x){if(x.compareDocumentPosition(el)&4)b=x});return b||L[0]||null};window._verse=function(b,n){var c=b.cloneNode(true),tg=c.querySelector('.ayah-tag');if(tg)tg.remove();var t=c.textContent.replace(/\\s+/g,' ').trim().replace(/^﴿\\s*/,'').replace(/\\s*﴾$/,''),re=/۝\\s*([\\d٠-٩]+)/g,m,last=0,p={},f=0;while((m=re.exec(t))){p[window._num(m[1])]=t.slice(last,re.lastIndex).trim();last=re.lastIndex;f=1}return(f&&n&&p[n])?p[n]:t};window._style=function(d,b){var o=window._o,cs=getComputedStyle(b);d.style.cssText='position:fixed;top:0;left:0;right:0;z-index:2147483000;max-height:'+o.pinh+'vh;overflow:hidden;box-sizing:border-box;padding:12px 16px;direction:rtl;text-align:right;line-height:1.9;box-shadow:0 3px 12px rgba(0,0,0,.35)';d.style.background=window._bg();d.style.color=cs.color;d.style.fontFamily=cs.fontFamily;d.style.fontSize=cs.fontSize;d.style.fontWeight=cs.fontWeight};window._show=function(n,b){if(!b)return false;var d=document.getElementById('_vp');if(d)d.remove();d=document.createElement('div');d.id='_vp';window._style(d,b);d.style.overflowY='auto';d.textContent=window._verse(b,n);var x=document.createElement('div');x.textContent='اضغط للإغلاق ✕';x.style.cssText='font:12px sans-serif;opacity:.6;margin-top:8px;text-align:center';d.appendChild(x);d.onclick=function(){d.remove()};document.body.appendChild(d);return true};window._pick=function(){var H=innerHeight,pk=null;document.querySelectorAll('button.play-ayah').forEach(function(x){if(x.getBoundingClientRect().top<=H*.45)pk=x});return pk};window._showCurrent=function(){var pk=window._pick(),b=pk?window._blockFor(pk):(window._vb()[0]||null);return window._show(pk?window._mn(pk):0,b)};document.addEventListener('click',function(ev){var o=window._o;if(!o||o.vmode!==3)return;var x=ev.target,k=x&&x.closest?x.closest('.play-ayah'):null;if(!k)return;var b=window._blockFor(k);if(b)window._show(window._mn(k),b)},true);window._auto=function(){var o=window._o,d=document.getElementById('_va'),m=o.vmode;if(m!==1&&m!==4){if(d)d.remove();return}var H=innerHeight,B=window._vb(),b=null,n=0;B.forEach(function(x){if(x.getBoundingClientRect().top<=H*.45)b=x});if(m===4){var pk=window._pick();if(pk){b=window._blockFor(pk);n=window._mn(pk)}else b=null}if(!b||b.getBoundingClientRect().bottom>40){if(d)d.remove();return}var key=B.indexOf(b)+'|'+n+'|'+m+'|'+o.pinh;if(d&&d._k===key)return;if(!d){d=document.createElement('div');d.id='_va';d.style.pointerEvents='none';document.body.appendChild(d)}d._k=key;window._style(d,b);d.style.pointerEvents='none';d.style.zIndex='2147482000';d.textContent=window._verse(b,m===4?n:0)};"
+            + "setInterval(function(){try{window._cw();window._auto()}catch(e){}window._p=document.getElementById('player-cont')||window._p;var p=window._p,H=innerHeight;if(!p||!p.isConnected){p=null;"
             + "document.querySelectorAll('body *').forEach(function(e){var c=getComputedStyle(e).position;if(c!=='fixed'&&c!=='absolute'&&c!=='sticky')return;"
             + "var r=e.getBoundingClientRect();if(!p&&r.width>innerWidth*.6&&r.height>40&&r.height<H*.45&&r.bottom>=H-120&&r.top>H*.4)p=e});window._p=p}"
-            + "if(!p)return;var hide=window._o.noplayer;p.style.display=hide?'none':'';var h=hide?0:Math.max(0,Math.ceil(H-p.getBoundingClientRect().top));"
+            + "if(!p)return;var hide=window._o.noplayer;p.style.display=hide?'none':'';var h=(hide||!window._o.fit)?0:Math.max(0,Math.ceil(H-p.getBoundingClientRect().top));"
             + "var best=document.scrollingElement;document.querySelectorAll('body *').forEach(function(x){"
             + "if(!p.contains(x)&&/auto|scroll/.test(getComputedStyle(x).overflowY)&&x.clientHeight>H*.5&&(best===document.scrollingElement||x.scrollHeight>best.scrollHeight))best=x});"
             + "var de=document.documentElement,b=document.body,sh=window._sh||0;if(Math.abs(h-sh)>2){window._sh=h;"
             + "if(best===document.scrollingElement||best===b){var y=sh?b.scrollTop:de.scrollTop;"
-            + "if(h){de.style.overflow='hidden';b.style.boxSizing='border-box';b.style.height=(H-h)+'px';b.style.overflowY='auto';b.scrollTop=y}"
+            + "if(h){de.style.overflow='hidden';b.style.boxSizing='border-box';b.style.height=(H-h)+'px';b.style.overflowY='auto';b.scrollTop=y;if(!window._sf){window._sf=1;b.addEventListener('scroll',function(){window.dispatchEvent(new Event('scroll'))},{passive:true})}}"
             + "else{b.style.height='';b.style.overflowY='';b.style.boxSizing='';de.style.overflow='';de.scrollTop=y}}"
             + "else{if(best._om===undefined)best._om=best.style.maxHeight;"
             + "best.style.maxHeight=h?Math.max(100,H-h-Math.max(0,best.getBoundingClientRect().top))+'px':best._om}}},600);var P=HTMLMediaElement.prototype,play=P.play;"
@@ -223,9 +287,6 @@ public class MainActivity extends Activity {
             + "m.addEventListener('loadstart',function(){m.addEventListener('loadedmetadata',seek,{once:true})});"
             + "m.addEventListener('timeupdate',function(){if(m.currentTime>3)localStorage.setItem('_t'+m.currentSrc,m.currentTime)})}"
             + "return play.apply(m,arguments)};"
-            + "new MutationObserver(function(l){var m=window._m;if(!m||m.paused)return;for(var i=l.length-1;i>=0;i--){var e=l[i].target,t=e.textContent;"
-            + "if(e!==document.body&&t&&t.trim()&&t.length<300&&!(window._p&&window._p.contains(e))&&!e.querySelector('button,input,audio')&&e.getClientRects().length){window._cur=e;break}}})"
-            + ".observe(document.body,{subtree:true,attributes:true});"
             + "document.addEventListener('scroll',function(e){var t=e.target===document?document.scrollingElement:e.target;"
             + "localStorage.setItem('_s'+location.href,t.scrollTop)},true);"
             + "var y=+localStorage.getItem('_s'+location.href);if(window._o.scroll&&y)setTimeout(function(){"
@@ -241,6 +302,23 @@ public class MainActivity extends Activity {
         s.row("أكمل من حيث توقفت", "‹", () -> { s.d.dismiss(); books(); });
         s.row("خطة الختم", "‹", () -> { s.d.dismiss(); plan(); });
         sw(s, "إخفاء الشريط أثناء التمرير", "hide");
+        sw(s, "منع شريط الصوت من تغطية النص", "fit");
+        android.widget.TextView[] vm = new android.widget.TextView[1];
+        vm[0] = s.row("عرض الآية مع الشرح", VMODES[vmode()], () -> {
+            Sheet m = new Sheet(this, "عرض الآية مع الشرح", on("night"));
+            m.section("اختر الوضع المناسب");
+            for (int i = 0; i < VMODES.length; i++) {
+                final int k = i;
+                m.row(VMODES[i], k == vmode() ? "✓" : "", () -> {
+                    prefs.edit().putInt("vmode", k).apply();
+                    apply();
+                    vm[0].setText(VMODES[k]);
+                    m.d.dismiss();
+                });
+            }
+            m.show();
+        });
+        choice(s, "ارتفاع الآية (مثبتة أو منبثقة)", "pinh", new int[]{20, 30, 40, 50}, 30);
         s.section("التحكم");
         sw(s, "قفل التمرير والتنقل", "lock");
         sw(s, "زر موضع الشرح", "follow");
@@ -248,6 +326,9 @@ public class MainActivity extends Activity {
         mode(s, "حفظ عادي", false);
         mode(s, "حفظ متقدم (الصفحة وموضع الشرح)", true);
         s.section("المتابعة");
+        sw(s, "حفظ تلقائي عند الخروج (الصفحة وموضع الشرح والصوت)", "autosave");
+        android.widget.TextView[] sec = new android.widget.TextView[1];
+        sec[0] = s.row("مدة الحفظ التلقائي (بالثواني)", autoSec() + " ث", () -> autoSecDialog(sec[0]));
         sw(s, "فتح آخر صفحة", "resume");
         sw(s, "حفظ موضع التمرير", "scroll");
         sw(s, "حفظ دقيقة الصوت", "audio");
@@ -317,13 +398,15 @@ public class MainActivity extends Activity {
         });
     }
 
-    void choice(Sheet s, String title, String key, int[] values) {
+    void choice(Sheet s, String title, String key, int[] values) { choice(s, title, key, values, 100); }
+
+    void choice(Sheet s, String title, String key, int[] values, int def) {
         android.widget.TextView[] shown = new android.widget.TextView[1];
-        shown[0] = s.row(title, prefs.getInt(key, 100) + "%", () -> {
+        shown[0] = s.row(title, prefs.getInt(key, def) + "%", () -> {
             Sheet m = new Sheet(this, title, on("night"));
             m.section("اختر");
             for (int n : values)
-                m.row(n + "%", n == prefs.getInt(key, 100) ? "✓" : "", () -> {
+                m.row(n + "%", n == prefs.getInt(key, def) ? "✓" : "", () -> {
                     prefs.edit().putInt(key, n).apply();
                     apply();
                     shown[0].setText(n + "%");
@@ -378,6 +461,9 @@ public class MainActivity extends Activity {
     protected void onStart() {
         super.onStart();
         stopService(new Intent(this, PlayService.class));
+        autoMs = autoSec() * 1000L;
+        timer.removeCallbacks(autoTick);
+        timer.postDelayed(autoTick, autoMs);
         long day = (System.currentTimeMillis() + java.util.TimeZone.getDefault().getOffset(System.currentTimeMillis())) / 86400000L;
         long last = prefs.getLong("day", 0);
         if (day != last) prefs.edit().putLong("day", day)
@@ -387,6 +473,9 @@ public class MainActivity extends Activity {
     @Override
     protected void onStop() {
         super.onStop();
+        autoSave();
+        timer.removeCallbacks(autoTick);
+        if (on("background") && !isFinishing()) { autoMs = Math.max(autoSec(), 60) * 1000L; timer.postDelayed(autoTick, autoMs); }
         if (prefs.contains("autouri")) {
             try { backup(android.net.Uri.parse(prefs.getString("autouri", ""))); }
             catch (Exception e) { toast("تعذر النسخ التلقائي"); }
@@ -401,6 +490,7 @@ public class MainActivity extends Activity {
     protected void onDestroy() {
         stopService(new Intent(this, PlayService.class));
         timer.removeCallbacks(sleep);
+        timer.removeCallbacks(autoTick);
         current = null;
         web.destroy();
         super.onDestroy();
@@ -434,7 +524,7 @@ public class MainActivity extends Activity {
     void quickMark() {
         web.evaluateJavascript("(function(){var c=window._cur,m=window._m;if(!c||!c.isConnected||!m)return null;"
             + "var b=c;while(b.parentElement&&b.textContent.trim().length<40)b=b.parentElement;"
-            + "return{u:location.href,s:b.textContent.trim().slice(0,160),w:c.textContent.trim(),"
+            + "return{u:location.href,id:c.getAttribute('data-source-word-id')||'',s:b.textContent.trim().slice(0,160),w:c.textContent.trim(),"
             + "i:Array.prototype.indexOf.call(b.querySelectorAll('*'),c),a:Math.floor(m.currentTime),src:m.currentSrc}})()", value -> {
                 if ("null".equals(value)) { toast("لم يبدأ الشرح، استعمل الحفظ العادي أو شغّل الصوت"); return; }
                 try {
@@ -497,7 +587,7 @@ public class MainActivity extends Activity {
     void jump(JSONObject o) {
         js("(function(o){if(o.src&&o.a){localStorage.setItem('_t'+o.src,o.a);var m=window._m;if(m&&m.currentSrc===o.src)m.currentTime=o.a}"
             + "var k=(o.s||'').replace(/\\s+/g,'').slice(0,50),n=0;if(!k)return;"
-            + "function go(){var best,len=1e9;document.querySelectorAll('body *').forEach(function(e){"
+            + "function go(){var q0=o.id&&document.querySelector('[data-source-word-id=\"'+o.id+'\"]');if(q0){window._cur=q0;q0.scrollIntoView({block:'center'});q0.style.outline='3px solid #3E8E74';setTimeout(function(){q0.style.outline=''},3000);return}var best,len=1e9;document.querySelectorAll('body *').forEach(function(e){"
             + "var t=e.textContent.replace(/\\s+/g,'');if(t.length<len&&t.indexOf(k)>=0){best=e;len=t.length}});"
             + "if(best){if(o.w){var f=o.s.replace(/\\s+/g,'');while(best.parentElement&&best.textContent.replace(/\\s+/g,'').indexOf(f)<0)best=best.parentElement;"
             + "var q=best.querySelectorAll('*'),c=q[o.i];if(!c||c.textContent.trim()!==o.w)c=Array.prototype.find.call(q,function(x){return x.textContent.trim()===o.w});"

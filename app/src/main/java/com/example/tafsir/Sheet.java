@@ -50,7 +50,7 @@ class Sheet {
     TextView label(String s, int size, int color) {
         TextView t = new TextView(a);
         t.setText(s);
-        t.setTextSize(size);
+        t.setTextSize(size * a.getSharedPreferences("app", 0).getInt("usz", 100) / 100f);
         t.setTextColor(color);
         return t;
     }

@@ -23,7 +23,7 @@ public class PlayService extends Service {
             new Intent(this, MainActivity.class), PendingIntent.FLAG_IMMUTABLE);
         PendingIntent toggle = PendingIntent.getService(this, 1,
             new Intent(this, PlayService.class).setAction("toggle"), PendingIntent.FLAG_IMMUTABLE);
-        startForeground(1, b.setSmallIcon(R.drawable.icon).setContentTitle("تفسيري")
+        startForeground(1, b.setSmallIcon(R.drawable.icon).setContentTitle("تفسير القرآن الكريم")
             .setContentText("التشغيل في الخلفية").setContentIntent(open)
             .addAction(new Notification.Action.Builder(null, "تشغيل / إيقاف", toggle).build()).build());
         if (lock == null) {

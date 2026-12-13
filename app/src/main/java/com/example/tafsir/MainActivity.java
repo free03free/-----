@@ -45,7 +45,9 @@ public class MainActivity extends Activity {
         button("العلامات", R.drawable.ic_marks, v -> { if (!locked()) showMarks(); });
         button("إضافة علامة", R.drawable.ic_add, v -> { if (on("advanced")) quickMark(); else addMark(); });
         button("موضع الشرح", R.drawable.ic_follow, v -> web.evaluateJavascript(
-            "(function(){var c=window._cur;if(c&&c.isConnected){c.scrollIntoView({block:'center'});return true}return false})()",
+            "(function(){var c=window._cur;if(!(c&&c.isConnected)){c=null;var q=document.querySelectorAll('.active,.current,.playing,.highlight,.highlighted,.hl,mark,[aria-current],[data-active=true],[data-playing]');"
+            + "for(var i=0;i<q.length;i++){var e=q[i],t=e.textContent;if(t&&t.trim()&&t.length<300&&e.getClientRects().length&&!e.closest('nav,header,button,a,audio')&&!(window._p&&window._p.contains(e))){c=e;break}}if(c)window._cur=c}"
+            + "if(c&&c.isConnected){c.scrollIntoView({block:'center'});return true}return false})()",
             r -> { if (!"true".equals(r)) toast("شغّل الصوت أولاً ليُعرف موضع الشرح"); }));
         follow = (android.widget.TextView) bar.getChildAt(bar.getChildCount() - 1);
         button("الإعدادات", R.drawable.ic_set, v -> settings());
@@ -222,8 +224,8 @@ public class MainActivity extends Activity {
             + "m.addEventListener('timeupdate',function(){if(m.currentTime>3)localStorage.setItem('_t'+m.currentSrc,m.currentTime)})}"
             + "return play.apply(m,arguments)};"
             + "new MutationObserver(function(l){var m=window._m;if(!m||m.paused)return;for(var i=l.length-1;i>=0;i--){var e=l[i].target,t=e.textContent;"
-            + "if(e!==document.body&&t&&t.trim()&&t.length<300&&!e.querySelector('button,input,audio')&&e.getClientRects().length){window._cur=e;break}}})"
-            + ".observe(document.body,{subtree:true,attributes:true,attributeFilter:['class','style']});"
+            + "if(e!==document.body&&t&&t.trim()&&t.length<300&&!(window._p&&window._p.contains(e))&&!e.querySelector('button,input,audio')&&e.getClientRects().length){window._cur=e;break}}})"
+            + ".observe(document.body,{subtree:true,attributes:true});"
             + "document.addEventListener('scroll',function(e){var t=e.target===document?document.scrollingElement:e.target;"
             + "localStorage.setItem('_s'+location.href,t.scrollTop)},true);"
             + "var y=+localStorage.getItem('_s'+location.href);if(window._o.scroll&&y)setTimeout(function(){"

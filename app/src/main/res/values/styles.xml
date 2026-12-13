@@ -1,5 +1,0 @@
-<resources><style name="App" parent="@android:style/Theme.Material.Light.NoActionBar">
-    <item name="android:colorPrimary">#255B49</item>
-    <item name="android:colorAccent">#255B49</item>
-    <item name="android:statusBarColor">#1C4638</item>
-</style></resources>

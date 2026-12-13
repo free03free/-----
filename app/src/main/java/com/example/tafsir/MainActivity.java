@@ -13,6 +13,8 @@ public class MainActivity extends Activity {
     static final String HOME = "https://read.tafsir.one";
     static MainActivity current;
     WebView web;
+    String lockUrl;
+    android.widget.TextView follow;
     String folder = "";
     static final String[] FOLDERS = {"عام", "للمراجعة", "للتدبر", "للحفظ"};
     static final int[] COLORS = {0xFF3E8E74, 0xFFD98E04, 0xFF3B73C4, 0xFF9B59B6};
@@ -39,10 +41,13 @@ public class MainActivity extends Activity {
         root.addView(progress, 0, new android.widget.LinearLayout.LayoutParams(-1, 8));
         bar = new android.widget.LinearLayout(this);
         bar.setElevation(16);
-        button("الرئيسية", R.drawable.ic_home, v -> web.loadUrl(HOME));
-        button("العلامات", R.drawable.ic_marks, v -> showMarks());
-        button("إضافة علامة", R.drawable.ic_add, v -> addMark());
-        button("مشاركة", R.drawable.ic_share, v -> share());
+        button("الرئيسية", R.drawable.ic_home, v -> { if (!locked()) web.loadUrl(HOME); });
+        button("العلامات", R.drawable.ic_marks, v -> { if (!locked()) showMarks(); });
+        button("إضافة علامة", R.drawable.ic_add, v -> { if (on("advanced")) quickMark(); else addMark(); });
+        button("موضع الشرح", R.drawable.ic_follow, v -> web.evaluateJavascript(
+            "(function(){var c=window._cur;if(c&&c.isConnected){c.scrollIntoView({block:'center'});return true}return false})()",
+            r -> { if (!"true".equals(r)) toast("شغّل الصوت أولاً ليُعرف موضع الشرح"); }));
+        follow = (android.widget.TextView) bar.getChildAt(bar.getChildCount() - 1);
         button("الإعدادات", R.drawable.ic_set, v -> settings());
         root.addView(bar);
         android.widget.FrameLayout frame = new android.widget.FrameLayout(this);
@@ -64,6 +69,16 @@ public class MainActivity extends Activity {
 
         final float[] y = new float[1];
         web.setOnTouchListener((v, e) -> {
+            if (on("lock")) {
+                if (e.getAction() == MotionEvent.ACTION_DOWN) y[0] = e.getY();
+                boolean moved = Math.abs(e.getY() - y[0]) > 30;
+                if (e.getAction() == MotionEvent.ACTION_MOVE) return true;
+                if (moved && e.getAction() == MotionEvent.ACTION_UP) {
+                    e.setAction(MotionEvent.ACTION_CANCEL);
+                    toast("التمرير مقفل من الإعدادات");
+                }
+                return false;
+            }
             if (!on("hide") || !on("bar")) return false;
             if (e.getAction() == MotionEvent.ACTION_DOWN) { y[0] = e.getY(); timer.removeCallbacks(showBar); }
             else if (e.getAction() == MotionEvent.ACTION_MOVE && y[0] - e.getY() > 80) bar.setVisibility(View.GONE);
@@ -114,7 +129,13 @@ public class MainActivity extends Activity {
                 toast("خطأ في شهادة الأمان، تأكد من تاريخ الهاتف والشبكة");
             }
             @Override
-            public void doUpdateVisitedHistory(WebView v, String url, boolean reload) { save(url); remember(url, v.getTitle()); }
+            public void doUpdateVisitedHistory(WebView v, String url, boolean reload) { 
+                if (on("lock") && lockUrl != null && !url.equals(lockUrl) && v.canGoBack()) {
+                    v.post(() -> v.goBack());
+                    toast("التنقل مقفل من الإعدادات");
+                    return;
+                }
+                save(url); remember(url, v.getTitle()); }
             @Override
             public void onPageFinished(WebView v, String url) {
                 apply();
@@ -137,6 +158,7 @@ public class MainActivity extends Activity {
 
     @Override
     public void onBackPressed() {
+        if (locked()) return;
         if (web.canGoBack()) web.goBack(); else super.onBackPressed();
     }
 
@@ -158,12 +180,20 @@ public class MainActivity extends Activity {
     }
 
     boolean on(String k) {
-        return prefs.getBoolean(k, k.equals("resume") || k.equals("scroll") || k.equals("audio") || k.equals("bar"));
+        return prefs.getBoolean(k, k.equals("resume") || k.equals("scroll") || k.equals("audio") || k.equals("bar") || k.equals("follow"));
     }
 
     void js(String code) { web.evaluateJavascript(code, null); }
 
+    boolean locked() {
+        if (on("lock")) toast("التنقل مقفل من الإعدادات");
+        return on("lock");
+    }
+
     void apply() {
+        if (!on("lock")) lockUrl = null;
+        else if (lockUrl == null) lockUrl = web.getUrl();
+        follow.setVisibility(on("follow") ? View.VISIBLE : View.GONE);
         keepOn(on("keepOn"));
         night();
         web.getSettings().setTextZoom(prefs.getInt("zoom", 100));
@@ -179,6 +209,9 @@ public class MainActivity extends Activity {
             + "m.addEventListener('loadstart',function(){m.addEventListener('loadedmetadata',seek,{once:true})});"
             + "m.addEventListener('timeupdate',function(){if(m.currentTime>3)localStorage.setItem('_t'+m.currentSrc,m.currentTime)})}"
             + "return play.apply(m,arguments)};"
+            + "new MutationObserver(function(l){var m=window._m;if(!m||m.paused)return;for(var i=l.length-1;i>=0;i--){var e=l[i].target,t=e.textContent;"
+            + "if(e!==document.body&&t&&t.trim()&&t.length<300&&!e.querySelector('button,input,audio')&&e.getClientRects().length){window._cur=e;break}}})"
+            + ".observe(document.body,{subtree:true,attributes:true,attributeFilter:['class','style']});"
             + "document.addEventListener('scroll',function(e){var t=e.target===document?document.scrollingElement:e.target;"
             + "localStorage.setItem('_s'+location.href,t.scrollTop)},true);"
             + "var y=+localStorage.getItem('_s'+location.href);if(window._o.scroll&&y)setTimeout(function(){"
@@ -194,6 +227,12 @@ public class MainActivity extends Activity {
         s.row("أكمل من حيث توقفت", "‹", () -> { s.d.dismiss(); books(); });
         s.row("خطة الختم", "‹", () -> { s.d.dismiss(); plan(); });
         sw(s, "إخفاء الشريط أثناء التمرير", "hide");
+        s.section("التحكم");
+        sw(s, "قفل التمرير والتنقل", "lock");
+        sw(s, "زر موضع الشرح", "follow");
+        s.section("حفظ العلامة");
+        mode(s, "حفظ عادي", false);
+        mode(s, "حفظ متقدم (الصفحة وموضع الشرح)", true);
         s.section("المتابعة");
         sw(s, "فتح آخر صفحة", "resume");
         sw(s, "حفظ موضع التمرير", "scroll");
@@ -369,6 +408,31 @@ public class MainActivity extends Activity {
 
     void store(JSONArray a) { prefs.edit().putString("marks", a.toString()).apply(); }
 
+    void mode(Sheet s, String title, boolean advanced) {
+        s.row(title, on("advanced") == advanced ? "✓" : "", () -> {
+            prefs.edit().putBoolean("advanced", advanced).apply();
+            s.d.dismiss();
+            settings();
+        });
+    }
+
+    void quickMark() {
+        web.evaluateJavascript("(function(){var c=window._cur,m=window._m;if(!c||!c.isConnected||!m)return null;"
+            + "var b=c;while(b.parentElement&&b.textContent.trim().length<40)b=b.parentElement;"
+            + "return{u:location.href,s:b.textContent.trim().slice(0,160),w:c.textContent.trim(),"
+            + "i:Array.prototype.indexOf.call(b.querySelectorAll('*'),c),a:Math.floor(m.currentTime),src:m.currentSrc}})()", value -> {
+                if ("null".equals(value)) { toast("لم يبدأ الشرح، استعمل الحفظ العادي أو شغّل الصوت"); return; }
+                try {
+                    JSONObject o = new JSONObject(value);
+                    String d = new java.text.SimpleDateFormat("yyyy/MM/dd HH:mm", java.util.Locale.US).format(new java.util.Date());
+                    String word = o.optString("w");
+                    o.put("t", "عند: " + (word.length() > 30 ? word.substring(0, 30) + "…" : word)).put("d", d);
+                    store(marks().put(o));
+                    toast("حُفظ موضع الشرح عند " + time(o.optInt("a")));
+                } catch (JSONException e) { toast("تعذر الحفظ"); }
+            });
+    }
+
     void addMark() {
         web.evaluateJavascript("(function(){var s=String(getSelection()).trim();"
             + "[.25,.35,.45,.55].forEach(function(y){if(s)return;var e=document.elementFromPoint(innerWidth/2,innerHeight*y);"
@@ -420,7 +484,9 @@ public class MainActivity extends Activity {
             + "var k=(o.s||'').replace(/\\s+/g,'').slice(0,50),n=0;if(!k)return;"
             + "function go(){var best,len=1e9;document.querySelectorAll('body *').forEach(function(e){"
             + "var t=e.textContent.replace(/\\s+/g,'');if(t.length<len&&t.indexOf(k)>=0){best=e;len=t.length}});"
-            + "if(best){best.scrollIntoView({block:'center'});best.style.outline='3px solid #3E8E74';"
+            + "if(best){if(o.w){var f=o.s.replace(/\\s+/g,'');while(best.parentElement&&best.textContent.replace(/\\s+/g,'').indexOf(f)<0)best=best.parentElement;"
+            + "var q=best.querySelectorAll('*'),c=q[o.i];if(!c||c.textContent.trim()!==o.w)c=Array.prototype.find.call(q,function(x){return x.textContent.trim()===o.w});"
+            + "if(c)best=c;window._cur=best}best.scrollIntoView({block:'center'});best.style.outline='3px solid #3E8E74';"
             + "setTimeout(function(){best.style.outline=''},3000)}else if(++n<10)setTimeout(go,800)}"
             + "setTimeout(go,2000)})(" + o.toString() + ")");
     }
@@ -569,17 +635,6 @@ public class MainActivity extends Activity {
                     plan();
                 }).setNegativeButton("إلغاء", null).show());
         s.show();
-    }
-
-    void share() {
-        web.evaluateJavascript("(function(){return String(getSelection()).trim()})()", value -> {
-            try {
-                String text = new JSONArray("[" + value + "]").getString(0);
-                if (text.isEmpty()) { toast("ظلّل النص أولاً بالضغط المطوّل"); return; }
-                startActivity(Intent.createChooser(new Intent(Intent.ACTION_SEND).setType("text/plain")
-                    .putExtra(Intent.EXTRA_TEXT, text + "\n\n" + web.getTitle() + "\n" + web.getUrl()), "مشاركة"));
-            } catch (JSONException e) { toast("تعذرت المشاركة"); }
-        });
     }
 
     void toast(String t) { Toast.makeText(this, t, Toast.LENGTH_SHORT).show(); }

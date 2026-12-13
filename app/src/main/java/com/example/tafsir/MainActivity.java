@@ -133,7 +133,8 @@ public class MainActivity extends Activity {
                         } catch (Exception e) { }
                     }
                 }
-                return super.shouldInterceptRequest(v, r);
+                WebResourceResponse saved = Mirror.serve(MainActivity.this, r);
+                return saved != null ? saved : super.shouldInterceptRequest(v, r);
             }
             @Override
             public void onReceivedError(WebView v, WebResourceRequest r, WebResourceError e) {
@@ -157,6 +158,7 @@ public class MainActivity extends Activity {
                 save(url); remember(url, v.getTitle()); }
             @Override
             public void onPageFinished(WebView v, String url) {
+                js("performance.setResourceTimingBufferSize(3000)");
                 apply();
                 if (pending != null) { jump(pending); pending = null; }
             }

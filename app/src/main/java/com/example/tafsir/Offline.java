@@ -23,7 +23,8 @@ class Offline {
         + "if(g!==key){key=g;B.push([h?1:0,''])}B[B.length-1][1]+=n.nodeValue}"
         + "B.forEach(function(b){if(b[0]){var re=/\u06DD\\s*([0-9\u0660-\u0669]+)/g,m;while((m=re.exec(b[1])))seen[num(m[1])]=1}});"
         + "var au=window._m||document.querySelector('audio');"
-        + "return{sura:sura,seen:Object.keys(seen).map(Number),blocks:B,audio:au?au.currentSrc:'',title:document.title,url:location.href}})()";
+        + "return{sura:sura,seen:Object.keys(seen).map(Number),blocks:B,audio:au?au.currentSrc:'',title:document.title,url:location.href,"
+        + "res:performance.getEntriesByType('resource').map(function(e){return e.name}).concat(Array.prototype.map.call(document.querySelectorAll('script[src],link[rel=stylesheet],img[src]'),function(e){return e.src||e.href}))}})()";
 
     static File root(Context c) { return new File(c.getExternalFilesDir(null), "offline"); }
 
@@ -56,6 +57,7 @@ class Offline {
                         if (!dir.mkdirs()) throw new IOException();
                         o.put("date", System.currentTimeMillis());
                         download(a, o, dir);
+                        Mirror.save(a, dir, o);
                         toast(a, "حُفظ النص، وبدأ تنزيل الصوت. تابعه في «إدارة التنزيلات»");
                     } catch (Exception e) { toast(a, "تعذر الحفظ"); }
                 };
@@ -82,7 +84,10 @@ class Offline {
     static void delete(Context c, File dir) {
         DownService.reset(c, dir);
         File[] fs = dir.listFiles();
-        if (fs != null) for (File f : fs) f.delete();
+        if (fs != null) for (File f : fs) {
+            if (f.isDirectory()) { File[] in = f.listFiles(); if (in != null) for (File g : in) g.delete(); }
+            f.delete();
+        }
         dir.delete();
     }
 
@@ -171,7 +176,12 @@ class Offline {
             s.section("التحكم");
             s.row("إيقاف مؤقت", "⏸", () -> DownService.pause(dir));
             s.row("متابعة التنزيل", "▶", () -> DownService.begin(a, dir));
-            s.row("فتح السورة", "‹", () -> { s.d.dismiss(); a.startActivity(new Intent(a, OfflineActivity.class).putExtra("dir", dir.getName())); });
+            s.row("فتح السورة", "‹", () -> {
+                s.d.dismiss();
+                String url = o.optString("url");
+                if (Mirror.has(dir, url) && MainActivity.current != null) MainActivity.current.web.loadUrl(url);
+                else a.startActivity(new Intent(a, OfflineActivity.class).putExtra("dir", dir.getName()));
+            });
             s.row("إعادة تنزيل الصوت من البداية", "↻", () -> confirm(a, "إعادة تنزيل الصوت من البداية؟", () -> {
                 try { download(a, o, dir); } catch (Exception e) { toast(a, "تعذر التنزيل"); }
                 s.d.dismiss();

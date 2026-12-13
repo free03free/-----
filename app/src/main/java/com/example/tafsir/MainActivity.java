@@ -200,9 +200,17 @@ public class MainActivity extends Activity {
         bar.setVisibility(on("bar") ? View.VISIBLE : View.GONE);
         fab.setVisibility(on("bar") ? View.GONE : View.VISIBLE);
         bar.setBackgroundColor(Sheet.surface(on("night")));
-        js("if(location.protocol==='https:'){window._o={scroll:" + on("scroll") + ",audio:" + on("audio") + ",rate:" + prefs.getInt("rate", 100) / 100.0 + "};"
+        js("if(location.protocol==='https:'){window._o={scroll:" + on("scroll") + ",audio:" + on("audio") + ",noplayer:" + on("noplayer") + ",rate:" + prefs.getInt("rate", 100) / 100.0 + "};"
             + "if(window._m)window._m.playbackRate=window._o.rate;"
-            + "if(!window._h){window._h=1;var P=HTMLMediaElement.prototype,play=P.play;"
+            + "if(!window._h){window._h=1;"
+            + "setInterval(function(){var p=window._p,H=innerHeight;if(!p||!p.isConnected){p=null;"
+            + "document.querySelectorAll('body *').forEach(function(e){var c=getComputedStyle(e).position;if(c!=='fixed'&&c!=='absolute'&&c!=='sticky')return;"
+            + "var r=e.getBoundingClientRect();if(!p&&r.width>innerWidth*.6&&r.height>40&&r.height<H*.45&&r.bottom>=H-4&&r.top>H*.5)p=e});window._p=p}"
+            + "if(!p)return;var hide=window._o.noplayer;p.style.display=hide?'none':'';var h=hide?0:p.offsetHeight;"
+            + "var best=document.scrollingElement;document.querySelectorAll('body *').forEach(function(x){"
+            + "if(!p.contains(x)&&/auto|scroll/.test(getComputedStyle(x).overflowY)&&x.clientHeight>H*.5&&(best===document.scrollingElement||x.scrollHeight>best.scrollHeight))best=x});"
+            + "var t=best===document.scrollingElement?document.body:best;t.style.paddingBottom=(h?h+24:0)+'px';t.style.boxSizing='border-box';"
+            + "best.style.scrollPaddingBottom=h+'px'},1500);var P=HTMLMediaElement.prototype,play=P.play;"
             + "P.play=function(){var m=this;window._m=m;if(!m._h){m._h=1;"
             + "var seek=function(){var t=+localStorage.getItem('_t'+m.currentSrc);if(window._o.audio&&t>3)m.currentTime=t;m.playbackRate=window._o.rate};"
             + "m.readyState?seek():m.addEventListener('loadedmetadata',seek);"
@@ -262,6 +270,7 @@ public class MainActivity extends Activity {
         choice(s, "حجم الخط", "zoom", new int[]{80, 100, 120, 140, 170});
         sw(s, "إبقاء الشاشة مضاءة", "keepOn");
         sw(s, "الشريط السفلي", "bar");
+        sw(s, "إخفاء شريط الصوت في الموقع", "noplayer");
         s.section("الورد اليومي");
         sw(s, "التذكير", "remind");
         android.widget.TextView[] time = new android.widget.TextView[1];

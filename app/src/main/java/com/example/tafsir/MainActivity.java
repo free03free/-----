@@ -27,7 +27,7 @@ public class MainActivity extends Activity {
     final android.os.Handler timer = new android.os.Handler();
     final Runnable sleep = () -> js("if(window._m)window._m.pause()");
     SharedPreferences prefs;
-    android.widget.TextView repBtn;
+    android.widget.TextView repBtn, wirdBar;
 
     @Override
     protected void onCreate(Bundle state) {
@@ -57,6 +57,14 @@ public class MainActivity extends Activity {
         button("تكرار", R.drawable.ic_repeat, v -> repTap());
         repBtn = (android.widget.TextView) bar.getChildAt(bar.getChildCount() - 1);
         button("الإعدادات", R.drawable.ic_set, v -> settings());
+        wirdBar = new android.widget.TextView(this);
+        wirdBar.setGravity(Gravity.CENTER);
+        wirdBar.setTextColor(0xFFFFFFFF);
+        wirdBar.setTypeface(null, android.graphics.Typeface.BOLD);
+        wirdBar.setPadding(16, 14, 16, 14);
+        wirdBar.setVisibility(View.GONE);
+        wirdBar.setOnClickListener(v -> plan());
+        root.addView(wirdBar);
         root.addView(bar);
         android.widget.FrameLayout frame = new android.widget.FrameLayout(this);
         frame.addView(root);
@@ -270,7 +278,7 @@ public class MainActivity extends Activity {
     float barText() { return 12 * Math.min(130, prefs.getInt("usz", 100)) / 100f; }
 
     boolean on(String k) {
-        return prefs.getBoolean(k, k.equals("resume") || k.equals("fit") || k.equals("autosave") || k.equals("scroll") || k.equals("audio") || k.equals("bar") || k.equals("follow") || k.equals("autoupd"));
+        return prefs.getBoolean(k, k.equals("resume") || k.equals("fit") || k.equals("autosave") || k.equals("scroll") || k.equals("audio") || k.equals("bar") || k.equals("follow") || k.equals("autoupd") || k.equals("wirdbar"));
     }
 
     void js(String code) { web.evaluateJavascript(code, null); }
@@ -304,6 +312,7 @@ public class MainActivity extends Activity {
         follow.setVisibility(on("follow") ? View.VISIBLE : View.GONE);
         verseBtn.setVisibility(vmode() == 2 ? View.VISIBLE : View.GONE);
         repBtn.setVisibility(on("repbtn") ? View.VISIBLE : View.GONE);
+        updateWird();
         keepOn(on("keepOn"));
         night();
         web.getSettings().setTextZoom(prefs.getInt("zoom", 100));
@@ -510,6 +519,7 @@ public class MainActivity extends Activity {
         sw(s, "الشريط السفلي", "bar");
         sw(s, "إخفاء الشريط أثناء التمرير", "hide");
         sw(s, "زر موضع الشرح", "follow");
+        sw(s, "ورد اليوم في الشاشة الرئيسية", "wirdbar");
         s.section("التحكم");
         sw(s, "قفل التمرير والتنقل", "lock");
         } else if (cat == 4) {
@@ -765,6 +775,7 @@ public class MainActivity extends Activity {
         timer.postDelayed(autoTick, autoMs);
         long day = (System.currentTimeMillis() + java.util.TimeZone.getDefault().getOffset(System.currentTimeMillis())) / 86400000L;
         long last = prefs.getLong("day", 0);
+        updateWird();
         if (day != last) prefs.edit().putLong("day", day)
             .putInt("streak", day == last + 1 ? prefs.getInt("streak", 0) + 1 : 1).apply();
     }
@@ -1028,7 +1039,44 @@ public class MainActivity extends Activity {
         return c;
     }
 
+    void confirmPlan(Sheet s, int n) {
+        int per = (604 + n - 1) / n;
+        new AlertDialog.Builder(this).setTitle("بدء خطة ختم في " + n + " يوماً؟")
+            .setMessage("ورد اليوم نحو " + per + " صفحة من 604.")
+            .setPositiveButton("ابدأ", (d, w) -> {
+                prefs.edit().putInt("days", n).putInt("start", today()).putInt("done", 0).remove("last_done").remove("prev_done").apply();
+                s.d.dismiss();
+                plan();
+            }).setNegativeButton("إلغاء", null).show();
+    }
+
+    /** {من، إلى، أُنجز اليوم (0/1)، أتمّ الختم (0/1)} أو null إن لم تكن هناك خطة. */
+    int[] wird() {
+        int days = prefs.getInt("days", 0);
+        if (days <= 0) return null;
+        int total = 604, today = today();
+        int done = Math.max(0, Math.min(total, prefs.getInt("done", 0)));
+        int elapsed = Math.max(0, today - prefs.getInt("start", today));
+        boolean dt = prefs.getInt("last_done", 0) == today;
+        int left = Math.max(1, days - elapsed);
+        int before = dt ? Math.min(done, prefs.getInt("prev_done", done)) : done;
+        int daily = Math.max(0, (total - before + left - 1) / left);
+        return new int[]{before + 1, Math.min(total, before + daily), dt ? 1 : 0, done >= total ? 1 : 0};
+    }
+
+    /** شريط ورد اليوم فوق الشريط السفلي: من أي صفحة تبدأ وإلى أين تنتهي. */
+    void updateWird() {
+        if (wirdBar == null) return;
+        int[] w = on("wirdbar") ? wird() : null;
+        if (w == null) { wirdBar.setVisibility(View.GONE); return; }
+        wirdBar.setText(w[3] == 1 ? "🎉 أتممت الختم" : "ورد اليوم: من صفحة " + w[0] + " إلى صفحة " + w[1] + (w[2] == 1 ? "  ✓" : ""));
+        wirdBar.setBackgroundColor(w[2] == 1 || w[3] == 1 ? 0xFF3E8E74 : Sheet.GREEN);
+        wirdBar.setTextSize(barText() + 3);
+        wirdBar.setVisibility(View.VISIBLE);
+    }
+
     void plan() {
+        updateWird();
         final Sheet s = new Sheet(this, "خطة الختم", on("night"));
         final int total = 604, today = today();
         final int days = prefs.getInt("days", 0);
@@ -1076,6 +1124,11 @@ public class MainActivity extends Activity {
                 w.setTypeface(null, android.graphics.Typeface.BOLD);
                 w.setPadding(0, s.dp(12), 0, 0);
                 card.addView(w);
+                int from = before + 1, to = Math.min(total, before + daily);
+                android.widget.TextView rg = s.label("من صفحة " + from + " إلى صفحة " + to + (doneToday ? "  ✓" : ""), 16, 0xFF3E8E74);
+                rg.setTypeface(null, android.graphics.Typeface.BOLD);
+                card.addView(rg);
+                if (doneToday && done < total) card.addView(s.label("تبدأ غداً من صفحة " + (done + 1), 13, 0xFF8A948F));
                 String st = diff == 0 ? "على المسار تماماً" : diff > 0 ? "متقدّم بـ " + diff + " صفحة عن الخطة" : "متأخر بـ " + (-diff) + " صفحة عن الخطة";
                 if (elapsed >= days) st = "انتهت المدة، تبقّى " + remaining + " صفحة";
                 card.addView(s.label(st, 13, diff >= 0 && elapsed < days ? 0xFF3E8E74 : 0xFFC0392B));
@@ -1123,13 +1176,19 @@ public class MainActivity extends Activity {
         }
         s.section(days > 0 ? "خطة جديدة (تستبدل الحالية)" : "ابدأ خطة");
         for (int n : new int[]{30, 60, 90, 180, 365})
-            s.row("ختم في " + n + " يوماً", "≈ " + ((total + n - 1) / n) + " صفحة يومياً", () -> new AlertDialog.Builder(this).setTitle("بدء خطة ختم في " + n + " يوماً؟")
-                .setMessage("ورد اليوم نحو " + ((total + n - 1) / n) + " صفحة من 604.")
-                .setPositiveButton("ابدأ", (d, w) -> {
-                    prefs.edit().putInt("days", n).putInt("start", today()).putInt("done", 0).remove("last_done").remove("prev_done").apply();
-                    s.d.dismiss();
-                    plan();
-                }).setNegativeButton("إلغاء", null).show());
+            s.row("ختم في " + n + " يوماً", "≈ " + ((total + n - 1) / n) + " صفحة يومياً", () -> confirmPlan(s, n));
+        s.row("عدد أيام مخصص", "اكتب الرقم", () -> {
+            android.widget.EditText in = new android.widget.EditText(this);
+            in.setInputType(android.text.InputType.TYPE_CLASS_NUMBER);
+            in.setHint("عدد الأيام (1 - 3650)");
+            new AlertDialog.Builder(this).setTitle("في كم يوماً تريد الختم؟").setView(in)
+                .setPositiveButton("التالي", (d, w) -> {
+                    int n;
+                    try { n = Integer.parseInt(in.getText().toString().trim()); } catch (NumberFormatException x) { toast("أدخل رقماً صحيحاً"); return; }
+                    if (n < 1 || n > 3650) { toast("اختر من 1 إلى 3650 يوماً"); return; }
+                    confirmPlan(s, n);
+                }).setNegativeButton("إلغاء", null).show();
+        });
         s.show();
     }
 

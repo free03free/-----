@@ -1078,14 +1078,17 @@ public class MainActivity extends Activity {
         if (wirdBar == null) return;
         int[] w = on("wirdbar") ? wird() : null;
         if (w == null) { wirdBar.setVisibility(View.GONE); return; }
-        String t;
-        if (w[3] == 1) t = "🎉 أتممت الختم";
+        android.text.SpannableStringBuilder sb = new android.text.SpannableStringBuilder();
+        if (w[3] == 1) sb.append("🎉 أتممت الختم");
         else {
-            t = "ورد اليوم: من صفحة " + w[0] + " إلى صفحة " + w[1];
-            if (w[2] == 1) t += "  ✓";
-            else if (w[4] > w[5]) t += "\nأنجزت " + (w[4] - w[5]) + " من " + w[6] + " • وصلت صفحة " + (w[4] + 1);
+            if (w[2] == 1) sb.append("✓ أنهيت ورد اليوم");
+            else sb.append("ورد اليوم: من صفحة " + w[0] + " إلى صفحة " + w[1]);
+            int at = sb.length();
+            if (w[2] == 1) sb.append("\nكان من صفحة " + w[0] + " إلى صفحة " + w[1]);
+            else sb.append("\nأنت الآن في صفحة " + (w[4] + 1) + " • بقي " + (w[1] - w[4]) + " صفحة • " + (w[6] > 0 ? Math.min(100, (w[4] - w[5]) * 100 / w[6]) : 0) + "%");
+            sb.setSpan(new android.text.style.RelativeSizeSpan(0.82f), at, sb.length(), 0);
         }
-        wirdBar.setText(t);
+        wirdBar.setText(sb);
         wirdBar.setBackgroundColor(w[2] == 1 ? 0xFF3E8E74 : Sheet.GREEN);
         wirdBar.setTextSize(barText() + 3);
         wirdBar.setVisibility(View.VISIBLE);
@@ -1176,7 +1179,7 @@ public class MainActivity extends Activity {
                 android.widget.TextView rg = s.label("من صفحة " + (base + 1) + " إلى صفحة " + to, 16, 0xFF3E8E74);
                 rg.setTypeface(null, android.graphics.Typeface.BOLD);
                 card.addView(rg);
-                card.addView(s.label("أنجزت اليوم " + Math.min(daily, Math.max(0, done - base)) + " من " + daily + (dt ? "" : " • وصلت صفحة " + (done + 1)), 13, 0xFF8A948F));
+                card.addView(s.label((dt ? "أنجزت كل صفحات اليوم" : "أنت الآن في صفحة " + (done + 1) + " • بقي " + (to - done) + " صفحة من ورد اليوم"), 13, 0xFF8A948F));
                 String st = diff == 0 ? "على المسار تماماً" : diff > 0 ? "متقدّم بـ " + diff + " صفحة عن الخطة" : "متأخر بـ " + (-diff) + " صفحة عن الخطة";
                 if (elapsed >= days) st = "انتهت المدة، تبقّى " + remaining + " صفحة";
                 card.addView(s.label(st, 13, diff >= 0 && elapsed < days ? 0xFF3E8E74 : 0xFFC0392B));
